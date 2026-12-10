@@ -30,7 +30,7 @@ Add this to your `Crate.toml`:
 
 ```toml
 [dependencies]
-compile-fmt = "0.1.0"
+compile-fmt = "0.2.0"
 ```
 
 ### Basic usage

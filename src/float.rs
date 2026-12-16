@@ -157,12 +157,15 @@ impl BigUint {
             false
         };
 
-        // Now, move all limbs if needed.
+        // Now, move all limbs if needed and zero out the unused ones.
         if limb_i > 0 {
-            let mut i = limb_i;
+            let mut i = 0;
             while i < LIMB_COUNT {
-                self.0[i - limb_i] = self.0[i];
-                self.0[i] = 0;
+                self.0[i] = if i + limb_i < LIMB_COUNT {
+                    self.0[i + limb_i]
+                } else {
+                    0
+                };
                 i += 1;
             }
         }
@@ -276,6 +279,9 @@ impl DecomposedFloat {
         let mut mantissa = bits & FRACTION_MASK;
         if value.is_normal() {
             mantissa += 1 << 52;
+        } else {
+            // Subnormal value; need to increase the exponent by 1 as per IEEE 754 spec
+            exponent += 1;
         }
         // At this point: abs(value) == 2 ** exponent * mantissa
 
@@ -420,7 +426,7 @@ mod tests {
 
     fn assert_eq_str(lhs: &BigUint, rhs: &str) {
         assert_eq!(*lhs, BigUint::parse(rhs));
-        let buffer = lhs.format(CompileArgs::<512>::new());
+        let buffer = lhs.format(CompileArgs::<128>::new());
         assert_eq!(buffer.as_str(), rhs);
     }
 
@@ -428,35 +434,95 @@ mod tests {
     fn scientific_format() {
         let value = DecomposedFloat::from_f64(1e-5);
         let base10 = value.to_base10();
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 0);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 0);
         assert_eq!(args.as_str(), "1e-5");
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 6);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 6);
         assert_eq!(args.as_str(), "1.000000e-5");
 
         let value = DecomposedFloat::from_f64(123e76);
         let base10 = value.to_base10();
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 0);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 0);
         assert_eq!(args.as_str(), "1e78");
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 4);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 4);
         assert_eq!(args.as_str(), "1.2300e78");
 
         let value = DecomposedFloat::from_f64(0.987_654_321);
         let base10 = value.to_base10();
 
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 0);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 0);
         assert_eq!(args.as_str(), "1e0");
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 1);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 1);
         assert_eq!(args.as_str(), "9.9e-1");
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 3);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 3);
         assert_eq!(args.as_str(), "9.877e-1");
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 8);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 8);
         assert_eq!(args.as_str(), "9.87654321e-1");
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 14);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 14);
         assert_eq!(args.as_str(), "9.87654321000000e-1");
 
         let ridiculous_precision = "9.876543209999999461956576851662e-1";
         assert_eq!(ridiculous_precision, format!("{:.30e}", 0.987_654_321));
-        let args = base10.format_scientific(CompileArgs::<512>::new(), 30);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 30);
         assert_eq!(args.as_str(), ridiculous_precision);
+    }
+
+    #[test]
+    fn scientific_format_zero() {
+        assert_eq!(format!("{:.0e}", 0.0), "0e0");
+        let value = DecomposedFloat::from_f64(0.0).to_base10();
+        let args = value.format_scientific(CompileArgs::<128>::new(), 0);
+        assert_eq!(args.as_str(), "0e0");
+
+        assert_eq!(format!("{:.1e}", 0.0), "0.0e0");
+        let args = value.format_scientific(CompileArgs::<128>::new(), 1);
+        assert_eq!(args.as_str(), "0.0e0");
+    }
+
+    #[test]
+    fn scientific_format_negative_zero() {
+        assert_eq!(format!("{:.0e}", -0.0), "-0e0");
+        let value = DecomposedFloat::from_f64(-0.0).to_base10();
+        let args = value.format_scientific(CompileArgs::<128>::new(), 0);
+        assert_eq!(args.as_str(), "-0e0");
+
+        assert_eq!(format!("{:.1e}", -0.0), "-0.0e0");
+        let args = value.format_scientific(CompileArgs::<128>::new(), 1);
+        assert_eq!(args.as_str(), "-0.0e0");
+    }
+
+    #[test]
+    fn scientific_format_small_value() {
+        let value = -4.999_352_985_234_724e-265;
+
+        let value = DecomposedFloat::from_f64(value).to_base10();
+        let args = value.format_scientific(CompileArgs::<128>::new(), 15);
+        assert_eq!(args.as_str(), "-4.999352985234724e-265");
+    }
+
+    #[test]
+    fn scientific_format_subnormal() {
+        let value = 1.874_979_584_405_432e-308_f64;
+
+        assert!(value.is_subnormal());
+        let value = DecomposedFloat::from_f64(value).to_base10();
+        let args = value.format_scientific(CompileArgs::<128>::new(), 15);
+        assert_eq!(args.as_str(), "1.874979584405432e-308");
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn scientific_formatting(value: f64, precision in 0_usize..=100) {
+            let expected = format!("{value:.precision$e}");
+            let base10 = DecomposedFloat::from_f64(value).to_base10();
+            let args = base10.format_scientific(CompileArgs::<128>::new(), precision);
+            prop_assert_eq!(args.as_str(), expected);
+        }
     }
 }

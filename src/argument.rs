@@ -29,10 +29,10 @@ impl ArgumentInner<'_> {
             },
             Self::Char(c) => StrLength::for_char(*c),
             Self::Int(value) => {
-                let bytes = (*value < 0) as usize + log_10_ceil(value.unsigned_abs());
+                let bytes = (*value < 0) as usize + log10_ceil(value.unsigned_abs());
                 StrLength::both(bytes)
             }
-            Self::UnsignedInt(value) => StrLength::both(log_10_ceil(*value)),
+            Self::UnsignedInt(value) => StrLength::both(log10_ceil(*value)),
         }
     }
 }
@@ -63,7 +63,8 @@ impl Argument<'_> {
     }
 }
 
-const fn log_10_ceil(mut value: u128) -> usize {
+// FIXME: move to utils
+pub(crate) const fn log10_ceil(mut value: u128) -> usize {
     if value == 0 {
         return 1;
     }
@@ -77,8 +78,12 @@ const fn log_10_ceil(mut value: u128) -> usize {
 }
 
 impl<const CAP: usize> CompileArgs<CAP> {
-    const fn write_u128(self, mut value: u128) -> Self {
-        let new_len = self.len + log_10_ceil(value);
+    pub(crate) const fn write_u128_generic(self, mut value: u128, width: Option<usize>) -> Self {
+        let width = match width {
+            Some(width) => width,
+            None => log10_ceil(value),
+        };
+        let new_len = self.len + width;
         let mut buffer = self.buffer;
         let mut pos = new_len - 1;
 
@@ -96,7 +101,11 @@ impl<const CAP: usize> CompileArgs<CAP> {
         }
     }
 
-    const fn write_i128(self, value: i128) -> Self {
+    const fn write_u128(self, value: u128) -> Self {
+        self.write_u128_generic(value, None)
+    }
+
+    pub(crate) const fn write_i128(self, value: i128) -> Self {
         let this = if value < 0 {
             self.write_char('-')
         } else {

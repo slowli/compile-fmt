@@ -117,7 +117,7 @@
 //!
 //! See docs for macros and format specifiers for more examples.
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 // Documentation settings.
 #![doc(html_root_url = "https://docs.rs/compile-fmt/0.2.0")]
 // Linter settings.
@@ -130,10 +130,9 @@
 )]
 
 use core::{fmt, slice, str};
-#[cfg(test)]
-extern crate std;
 
 mod argument;
+mod float;
 mod format;
 mod macros;
 #[cfg(test)]

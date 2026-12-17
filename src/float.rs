@@ -222,11 +222,11 @@ impl Base10Float {
         }
     }
 
-    /// Writes this value in the scientific format with the provided precision (exact number of decimal
+    /// Writes this value in the exponential format with the provided precision (exact number of decimal
     /// digits after the decimal dot).
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     // ^ triggered by exponent value conversions; exponents are small enough for it not to be an issue
-    const fn format_scientific<const CAP: usize>(
+    const fn format_exponential<const CAP: usize>(
         mut self,
         mut args: CompileArgs<CAP>,
         precision: usize,
@@ -282,7 +282,7 @@ impl Base10Float {
         // Smallest `k` such that `10 ** k >= |self|`.
         let log10_ceil = digit_count as i32 + self.exponent as i32;
         if log10_ceil < -3 || log10_ceil > 16 {
-            return self.format_scientific(args, f64::DIGITS as usize - 1, true);
+            return self.format_exponential(args, f64::DIGITS as usize - 1, true);
         }
 
         // Use the common format with <= f64::DIGITS significant digits
@@ -529,87 +529,87 @@ mod tests {
     }
 
     #[test]
-    fn scientific_format() {
+    fn exponential_format() {
         let value = DecomposedFloat::from_f64(1e-5);
         let base10 = value.to_base10();
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 0, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "1e-5");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 6, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 6, false);
         assert_eq!(args.as_str(), "1.000000e-5");
 
         let value = DecomposedFloat::from_f64(123e76);
         let base10 = value.to_base10();
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 0, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "1e78");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 4, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 4, false);
         assert_eq!(args.as_str(), "1.2300e78");
 
         let value = DecomposedFloat::from_f64(0.987_654_321);
         let base10 = value.to_base10();
 
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 0, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "1e0");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 1, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 1, false);
         assert_eq!(args.as_str(), "9.9e-1");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 3, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 3, false);
         assert_eq!(args.as_str(), "9.877e-1");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 8, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 8, false);
         assert_eq!(args.as_str(), "9.87654321e-1");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 14, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 14, false);
         assert_eq!(args.as_str(), "9.87654321000000e-1");
 
         let ridiculous_precision = "9.876543209999999461956576851662e-1";
         assert_eq!(ridiculous_precision, format!("{:.30e}", 0.987_654_321));
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 30, false);
+        let args = base10.format_exponential(CompileArgs::<128>::new(), 30, false);
         assert_eq!(args.as_str(), ridiculous_precision);
     }
 
     #[test]
-    fn scientific_format_zero() {
+    fn exponential_format_zero() {
         assert_eq!(format!("{:.0e}", 0.0), "0e0");
         let value = DecomposedFloat::from_f64(0.0).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 0, false);
+        let args = value.format_exponential(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "0e0");
 
         assert_eq!(format!("{:.1e}", 0.0), "0.0e0");
-        let args = value.format_scientific(CompileArgs::<128>::new(), 1, false);
+        let args = value.format_exponential(CompileArgs::<128>::new(), 1, false);
         assert_eq!(args.as_str(), "0.0e0");
     }
 
     #[test]
-    fn scientific_format_negative_zero() {
+    fn exponential_format_negative_zero() {
         assert_eq!(format!("{:.0e}", -0.0), "-0e0");
         let value = DecomposedFloat::from_f64(-0.0).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 0, false);
+        let args = value.format_exponential(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "-0e0");
 
         assert_eq!(format!("{:.1e}", -0.0), "-0.0e0");
-        let args = value.format_scientific(CompileArgs::<128>::new(), 1, false);
+        let args = value.format_exponential(CompileArgs::<128>::new(), 1, false);
         assert_eq!(args.as_str(), "-0.0e0");
     }
 
     #[test]
-    fn scientific_format_small_value() {
+    fn exponential_format_small_value() {
         let value = -4.999_352_985_234_724e-265;
 
         let value = DecomposedFloat::from_f64(value).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 15, false);
+        let args = value.format_exponential(CompileArgs::<128>::new(), 15, false);
         assert_eq!(args.as_str(), "-4.999352985234724e-265");
     }
 
     #[test]
-    fn scientific_format_subnormal() {
+    fn exponential_format_subnormal() {
         let value = 1.874_979_584_405_432e-308_f64;
 
         assert!(value.is_subnormal());
         let value = DecomposedFloat::from_f64(value).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 15, false);
+        let args = value.format_exponential(CompileArgs::<128>::new(), 15, false);
         assert_eq!(args.as_str(), "1.874979584405432e-308");
     }
 
     #[test]
-    fn scientific_format_shortest() {
-        dbg!(format!("{:e}", 4.0190268139220024e-84));
+    fn exponential_format_shortest() {
+        todo!()
     }
 
     #[test]
@@ -721,10 +721,10 @@ mod prop_tests {
 
     proptest! {
         #[test]
-        fn scientific_formatting(value: f64, precision in 0_usize..=100) {
+        fn exponential_formatting(value: f64, precision in 0_usize..=100) {
             let expected = format!("{value:.precision$e}");
             let base10 = DecomposedFloat::from_f64(value).to_base10();
-            let args = base10.format_scientific(CompileArgs::<128>::new(), precision, false);
+            let args = base10.format_exponential(CompileArgs::<128>::new(), precision, false);
             prop_assert_eq!(args.as_str(), expected);
         }
     }

@@ -206,6 +206,22 @@ struct Base10Float {
 }
 
 impl Base10Float {
+    /// Retains no more than the specified number of total (!) decimal digits in this value.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
+    const fn round(&mut self, precision: usize) {
+        let mut digit_count = self.mantissa.digit_count();
+        while digit_count > precision {
+            // Example: 12345e-7 -> 123e-5
+            let shift = digit_count - precision;
+            self.mantissa.shr10_assign(shift);
+            self.exponent += shift as i16;
+
+            // Corner case: as a result of rounding up, `self.mantissa` can still have more digits than necessary.
+            // That's why we use a loop above, not an `if`. In practice, the loop can spin no longer than 2 iterations.
+            digit_count = self.mantissa.digit_count();
+        }
+    }
+
     /// Writes this value in the scientific format with the provided precision (exact number of decimal
     /// digits after the decimal dot).
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
@@ -214,37 +230,31 @@ impl Base10Float {
         mut self,
         mut args: CompileArgs<CAP>,
         precision: usize,
+        trim_trailing_zeros: bool,
     ) -> CompileArgs<CAP> {
         if self.is_negative {
             args = args.write_char('-');
         }
 
-        // Retain no more than the specified number of decimal digits.
-        let mut digit_count = self.mantissa.digit_count();
-        while digit_count > precision + 1 {
-            // Example: 12345e-7 -> 123e-5
-            let shift = digit_count - precision - 1;
-            self.mantissa.shr10_assign(shift);
-            self.exponent += shift as i16;
+        self.round(precision + 1);
 
-            // Corner case: as a result of rounding up, `self.mantissa` can still have more digits than necessary.
-            // That's why we use a loop above, not an `if`. In practice, the loop can spin no longer than 2 iterations.
-            digit_count = self.mantissa.digit_count();
-        }
-
-        let mut decimal_dot_pos = None;
+        let start_pos = args.len;
         if precision > 0 {
-            decimal_dot_pos = Some(args.len);
+            // Write '.' at the start of the number; we'll swap it with the first digit afterwards.
             args = args.write_char('.');
         }
         args = self.mantissa.format(args);
 
-        if let Some(pos) = decimal_dot_pos {
+        if precision > 0 {
             // Swap '.' with the first written digit
-            args.buffer.swap(pos, pos + 1);
-            // Pad the mantissa with '0's if necessary
-            while args.len <= pos + precision + 1 {
-                args = args.write_char('0');
+            args.buffer.swap(start_pos, start_pos + 1);
+            if trim_trailing_zeros {
+                args = args.trim_trailing_zeros(start_pos, false);
+            } else {
+                // Pad the mantissa with '0's if necessary
+                while args.len <= start_pos + precision + 1 {
+                    args = args.write_char('0');
+                }
             }
         }
 
@@ -253,6 +263,94 @@ impl Base10Float {
         let exponent = self.exponent as i32 + (self.mantissa.digit_count() as i32 - 1);
         args = args.write_i128(exponent as i128);
         args
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss
+    )]
+    const fn format_debug<const CAP: usize>(
+        mut self,
+        mut args: CompileArgs<CAP>,
+    ) -> CompileArgs<CAP> {
+        // Round from the very start so that the digit check below operates on the already rounded value
+        // (same as `f64` / `f32` `Debug` formatting).
+        self.round(f64::DIGITS as usize);
+
+        let digit_count = self.mantissa.digit_count();
+        // Smallest `k` such that `10 ** k >= |self|`.
+        let log10_ceil = digit_count as i32 + self.exponent as i32;
+        if log10_ceil < -3 || log10_ceil > 16 {
+            return self.format_scientific(args, f64::DIGITS as usize - 1, true);
+        }
+
+        // Use the common format with <= f64::DIGITS significant digits
+        if self.is_negative {
+            args = args.write_char('-');
+        }
+
+        let dot_pos = if log10_ceil <= 0 {
+            // No significant digits before the decimal dot
+            args = args.write_char('0').write_char('.');
+            let mut i = 0;
+            // Write non-significant '0's after the dot if necessary
+            while i < -log10_ceil {
+                args = args.write_char('0');
+                i += 1;
+            }
+            None
+        } else {
+            // The conversion is safe due to the check in `if` above.
+            Some(log10_ceil as usize)
+        };
+
+        // At this point, mantissa is a single limb, so we can make writing it more efficient.
+        let mantissa = self.mantissa.0[0];
+        let start_pos = args.len;
+        args = args.write_u128_generic(mantissa as u128, None);
+        if let Some(dot_pos) = dot_pos {
+            if args.len < start_pos + dot_pos {
+                // Pad with significant '0's at the end
+                while args.len < start_pos + dot_pos {
+                    args = args.write_char('0');
+                }
+                return args; // No need to insert the dot, and we don't have non-significant trailing zeros
+            }
+            args = args.insert_byte(b'.', start_pos + dot_pos);
+        }
+
+        args.trim_trailing_zeros(start_pos, true)
+    }
+}
+
+impl<const CAP: usize> CompileArgs<CAP> {
+    /// Trims trailing zeros. Assumes that the end of the buffer contains
+    /// a decimal starting from `start_pos` with a mandatory decimal dot, which may be hanging.
+    const fn trim_trailing_zeros(mut self, start_pos: usize, retain_dot: bool) -> Self {
+        let mut push_zero = false;
+        let mut pos = self.len - 1;
+        while pos > start_pos {
+            let digit = self.buffer[pos];
+            if digit == b'.' {
+                // Remove the trailing '.' and stop
+                if retain_dot {
+                    push_zero = true;
+                } else {
+                    pos -= 1;
+                }
+                break;
+            } else if digit != b'0' {
+                break;
+            }
+            pos -= 1;
+        }
+
+        self.len = pos + 1;
+        if push_zero {
+            self = self.write_char('0');
+        }
+        self
     }
 }
 
@@ -434,35 +532,35 @@ mod tests {
     fn scientific_format() {
         let value = DecomposedFloat::from_f64(1e-5);
         let base10 = value.to_base10();
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 0);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "1e-5");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 6);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 6, false);
         assert_eq!(args.as_str(), "1.000000e-5");
 
         let value = DecomposedFloat::from_f64(123e76);
         let base10 = value.to_base10();
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 0);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "1e78");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 4);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 4, false);
         assert_eq!(args.as_str(), "1.2300e78");
 
         let value = DecomposedFloat::from_f64(0.987_654_321);
         let base10 = value.to_base10();
 
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 0);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "1e0");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 1);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 1, false);
         assert_eq!(args.as_str(), "9.9e-1");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 3);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 3, false);
         assert_eq!(args.as_str(), "9.877e-1");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 8);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 8, false);
         assert_eq!(args.as_str(), "9.87654321e-1");
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 14);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 14, false);
         assert_eq!(args.as_str(), "9.87654321000000e-1");
 
         let ridiculous_precision = "9.876543209999999461956576851662e-1";
         assert_eq!(ridiculous_precision, format!("{:.30e}", 0.987_654_321));
-        let args = base10.format_scientific(CompileArgs::<128>::new(), 30);
+        let args = base10.format_scientific(CompileArgs::<128>::new(), 30, false);
         assert_eq!(args.as_str(), ridiculous_precision);
     }
 
@@ -470,11 +568,11 @@ mod tests {
     fn scientific_format_zero() {
         assert_eq!(format!("{:.0e}", 0.0), "0e0");
         let value = DecomposedFloat::from_f64(0.0).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 0);
+        let args = value.format_scientific(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "0e0");
 
         assert_eq!(format!("{:.1e}", 0.0), "0.0e0");
-        let args = value.format_scientific(CompileArgs::<128>::new(), 1);
+        let args = value.format_scientific(CompileArgs::<128>::new(), 1, false);
         assert_eq!(args.as_str(), "0.0e0");
     }
 
@@ -482,11 +580,11 @@ mod tests {
     fn scientific_format_negative_zero() {
         assert_eq!(format!("{:.0e}", -0.0), "-0e0");
         let value = DecomposedFloat::from_f64(-0.0).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 0);
+        let args = value.format_scientific(CompileArgs::<128>::new(), 0, false);
         assert_eq!(args.as_str(), "-0e0");
 
         assert_eq!(format!("{:.1e}", -0.0), "-0.0e0");
-        let args = value.format_scientific(CompileArgs::<128>::new(), 1);
+        let args = value.format_scientific(CompileArgs::<128>::new(), 1, false);
         assert_eq!(args.as_str(), "-0.0e0");
     }
 
@@ -495,7 +593,7 @@ mod tests {
         let value = -4.999_352_985_234_724e-265;
 
         let value = DecomposedFloat::from_f64(value).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 15);
+        let args = value.format_scientific(CompileArgs::<128>::new(), 15, false);
         assert_eq!(args.as_str(), "-4.999352985234724e-265");
     }
 
@@ -505,8 +603,113 @@ mod tests {
 
         assert!(value.is_subnormal());
         let value = DecomposedFloat::from_f64(value).to_base10();
-        let args = value.format_scientific(CompileArgs::<128>::new(), 15);
+        let args = value.format_scientific(CompileArgs::<128>::new(), 15, false);
         assert_eq!(args.as_str(), "1.874979584405432e-308");
+    }
+
+    #[test]
+    fn scientific_format_shortest() {
+        dbg!(format!("{:e}", 4.0190268139220024e-84));
+    }
+
+    #[test]
+    fn debug_format_zero() {
+        let value = 0.0;
+        let value = DecomposedFloat::from_f64(value).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "0.0");
+
+        let value = -0.0;
+        let value = DecomposedFloat::from_f64(value).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "-0.0");
+    }
+
+    #[test]
+    fn debug_format_small_integers() {
+        for i in -1_000..=1_000 {
+            let value = f64::from(i);
+            let value = DecomposedFloat::from_f64(value).to_base10();
+            let args = value.format_debug(CompileArgs::<128>::new());
+            assert_eq!(args.as_str(), format!("{i}.0"));
+        }
+    }
+
+    #[test]
+    fn debug_format_small_floats() {
+        let value = DecomposedFloat::from_f64(0.123).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "0.123");
+
+        let value = DecomposedFloat::from_f64(0.0981).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "0.0981");
+
+        let value = DecomposedFloat::from_f64(-0.001).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "-0.001");
+
+        let value = DecomposedFloat::from_f64(0.0001).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "0.0001");
+    }
+
+    #[test]
+    fn debug_format_very_small_floats() {
+        let value = DecomposedFloat::from_f64(0.00001).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "1e-5");
+
+        let value = DecomposedFloat::from_f64(-0.000_099_9).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "-9.99e-5");
+
+        let value = DecomposedFloat::from_f64(1.234_567e-9).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "1.234567e-9");
+        let value = DecomposedFloat::from_f64(-9.876_543_21e-10).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "-9.87654321e-10");
+    }
+
+    #[allow(clippy::cast_precision_loss)] // OK for tests
+    #[test]
+    fn debug_format_large_integers() {
+        let value = DecomposedFloat::from_f64(1e15).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "1000000000000000");
+
+        let value = DecomposedFloat::from_f64(-999_999_999_999_999.0).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "-999999999999999.0");
+
+        let value = DecomposedFloat::from_f64(1e16).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "1e16");
+
+        let value = DecomposedFloat::from_f64(u64::MAX as f64).to_base10();
+        let args = value.format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "1.84467440737096e19");
+    }
+
+    #[test]
+    fn debug_format_number_of_digits() {
+        let value = 4.0190268139220024e-84;
+        let mut value = DecomposedFloat::from_f64(value);
+        dbg!(&value.to_base10()); // 4019026813922002423
+        value.mantissa -= 1;
+        dbg!(&value.to_base10()); // 4019026813922001966
+        value.mantissa += 2;
+        dbg!(&value.to_base10()); // 4019026813922002880
+
+        let value = 1.874_979_584_405_432e-308_f64;
+        let mut value = DecomposedFloat::from_f64(value);
+        dbg!(&value);
+        dbg!(&value.to_base10()); // 1874979584405431813637282
+        value.mantissa -= 1;
+        dbg!(&value.to_base10()); // 1874979584405430825505990
+        value.mantissa += 2;
+        dbg!(&value.to_base10()); // 1874979584405432801768573
     }
 }
 
@@ -521,7 +724,7 @@ mod prop_tests {
         fn scientific_formatting(value: f64, precision in 0_usize..=100) {
             let expected = format!("{value:.precision$e}");
             let base10 = DecomposedFloat::from_f64(value).to_base10();
-            let args = base10.format_scientific(CompileArgs::<128>::new(), precision);
+            let args = base10.format_scientific(CompileArgs::<128>::new(), precision, false);
             prop_assert_eq!(args.as_str(), expected);
         }
     }

@@ -716,8 +716,8 @@ impl DecomposedFloat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::TestCaseError;
-    use proptest::prop_assert_eq;
+
+    use proptest::prelude::*;
 
     impl BigUint {
         fn parse(mut s: &str) -> Self {
@@ -979,7 +979,7 @@ mod tests {
         assert_eq!(args.as_str(), "1.84467440737096e19");
     }
 
-    fn subnormal(mantissa: u64) -> f64 {
+    pub(super) fn subnormal(mantissa: u64) -> f64 {
         assert!(mantissa > 0 && mantissa < 1 << 52);
         let value = f64::from_bits(mantissa);
         assert!(value.is_subnormal());
@@ -994,7 +994,7 @@ mod tests {
     }
 
     #[allow(clippy::cast_sign_loss)] // doesn't happen
-    fn check_pivots(value: &DecomposedFloat) {
+    pub(super) fn check_pivots(value: &DecomposedFloat) -> Result<(), TestCaseError> {
         let mut prev = *value;
         if prev.mantissa == 1 << 52 {
             prev.mantissa = (1 << 53) - 1;
@@ -1014,20 +1014,21 @@ mod tests {
         hi2.mul_assign(2);
 
         // Normalize `prev_base10` / `next_base10` to use the same exponent as `base10`.
-        assert!(prev_base10.exponent >= base10.exponent);
+        prop_assert!(prev_base10.exponent >= base10.exponent);
         let exp_diff = prev_base10.exponent - base10.exponent;
         if exp_diff > 0 {
             prev_base10.mantissa.mul_assign(pow10(exp_diff as usize));
         }
 
-        assert!(next_base10.exponent >= base10.exponent);
+        prop_assert!(next_base10.exponent >= base10.exponent);
         let exp_diff = next_base10.exponent - base10.exponent;
         if exp_diff > 0 {
             next_base10.mantissa.mul_assign(pow10(exp_diff as usize));
         }
 
-        assert_eq!(prev_base10.mantissa.add(&base10.mantissa), lo2);
-        assert_eq!(next_base10.mantissa.add(&base10.mantissa), hi2);
+        prop_assert_eq!(prev_base10.mantissa.add(&base10.mantissa), lo2);
+        prop_assert_eq!(next_base10.mantissa.add(&base10.mantissa), hi2);
+        Ok(())
     }
 
     #[test]
@@ -1035,72 +1036,72 @@ mod tests {
         let value = subnormal(1);
         assert_eq!(format!("{value:e}"), "5e-324");
         assert_eq!(shortest_mantissa(value), (5, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(2);
         assert_eq!(format!("{value:e}"), "1e-323");
         assert_eq!(shortest_mantissa(value), (1, 19));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(3);
         assert_eq!(format!("{value:e}"), "1.5e-323");
         assert_eq!(shortest_mantissa(value), (15, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(4);
         assert_eq!(format!("{value:e}"), "2e-323");
         assert_eq!(shortest_mantissa(value), (2, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(10);
         assert_eq!(format!("{value:e}"), "5e-323");
         assert_eq!(shortest_mantissa(value), (5, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(100);
         assert_eq!(format!("{value:e}"), "4.94e-322");
         assert_eq!(shortest_mantissa(value), (494, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(12345);
         assert_eq!(format!("{value:e}"), "6.099e-320");
         assert_eq!(shortest_mantissa(value), (6099, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(123_456_789);
         assert_eq!(format!("{value:e}"), "6.0995758e-316");
         assert_eq!(shortest_mantissa(value), (60_995_758, 18));
-        check_pivots(&DecomposedFloat::from_f64(value));
+        check_pivots(&DecomposedFloat::from_f64(value)).unwrap();
     }
 
     #[test]
     fn shortest_number_for_normals() {
         assert_eq!(shortest_mantissa(1.0), (1, 18));
-        check_pivots(&DecomposedFloat::from_f64(1.0));
+        check_pivots(&DecomposedFloat::from_f64(1.0)).unwrap();
 
         assert_eq!(
             shortest_mantissa(1.000_000_000_000_001),
             (1_000_000_000_000_001, 18)
         );
-        check_pivots(&DecomposedFloat::from_f64(1.000_000_000_000_001));
+        check_pivots(&DecomposedFloat::from_f64(1.000_000_000_000_001)).unwrap();
 
         assert_eq!(
             shortest_mantissa(1.000_000_000_000_000_4),
             (10_000_000_000_000_004, 18)
         );
-        check_pivots(&DecomposedFloat::from_f64(1.000_000_000_000_000_4));
+        check_pivots(&DecomposedFloat::from_f64(1.000_000_000_000_000_4)).unwrap();
 
         assert_eq!(shortest_mantissa(1.234_567e-9), (1_234_567, 18));
-        check_pivots(&DecomposedFloat::from_f64(1.234_567e-9));
+        check_pivots(&DecomposedFloat::from_f64(1.234_567e-9)).unwrap();
 
         assert_eq!(shortest_mantissa(1e15), (1, 18));
-        check_pivots(&DecomposedFloat::from_f64(1e15));
+        check_pivots(&DecomposedFloat::from_f64(1e15)).unwrap();
 
         assert_eq!(shortest_mantissa(1e16), (1, 16));
-        check_pivots(&DecomposedFloat::from_f64(1e16));
+        check_pivots(&DecomposedFloat::from_f64(1e16)).unwrap();
 
         assert_eq!(shortest_mantissa(1.234_5e300), (12_345, 18));
-        check_pivots(&DecomposedFloat::from_f64(1.234_5e300));
+        check_pivots(&DecomposedFloat::from_f64(1.234_5e300)).unwrap();
     }
 
     #[test]
@@ -1109,25 +1110,11 @@ mod tests {
             let value = subnormal(mantissa);
             let expected = format!("{value:e}");
             let decomposed = DecomposedFloat::from_f64(value);
-            check_pivots(&decomposed);
+            check_pivots(&decomposed).unwrap();
 
             let args = decomposed.format_exponential_shortest(CompileArgs::<128>::new());
             assert_eq!(args.as_str(), expected, "mantissa={mantissa}");
         }
-    }
-
-    #[test]
-    fn shortest_number_of_digits_17() {
-        let value = 4.019_026_813_922_002_4e-84;
-        let value = DecomposedFloat::from_f64(value);
-        let mut base10 = value.to_base10();
-        base10.round(LIMB_DECIMAL_DIGITS);
-        let base10_mantissa = base10.mantissa.as_u64();
-
-        assert_eq!(base10_mantissa, 4_019_026_813_922_002_423);
-        //let (short, shift) = value.shorten_mantissa(base10_mantissa);
-        //assert_eq!(short, 40190268139220024);
-        //assert_eq!(shift, 18);
     }
 
     #[allow(clippy::excessive_precision)] // used for illustration purposes
@@ -1136,7 +1123,7 @@ mod tests {
         let value = -701_231_358_663_595.25; // This is the exact presentable f64 value
         assert_eq!(format!("{value:e}"), "-7.012313586635953e14");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         // Differs from Rust! (but is the same as e.g. Python)
         assert_eq!(args.as_str(), "-7.012313586635952e14");
@@ -1147,7 +1134,7 @@ mod tests {
         let value = -7_103_778_753_567_618.0;
         assert_eq!(format!("{value:e}"), "-7.103778753567618e15");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-7.103778753567618e15");
     }
@@ -1157,35 +1144,35 @@ mod tests {
         let value = 1.842_347_232_028_869_2e131;
         assert_eq!(format!("{value:e}"), "1.8423472320288692e131");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "1.8423472320288692e131");
 
         let value = -7_484_908_220_739_990.0;
         assert_eq!(format!("{value:e}"), "-7.48490822073999e15");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-7.48490822073999e15");
 
         let value = -1.770_335_492_202_32e103;
         assert_eq!(format!("{value:e}"), "-1.77033549220232e103");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-1.77033549220232e103");
 
         let value = -1.267_324_743_130_563e-94;
         assert_eq!(format!("{value:e}"), "-1.267324743130563e-94");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-1.267324743130563e-94");
 
         let value = 3.844_682_652_369_816e17;
         assert_eq!(format!("{value:e}"), "3.844682652369816e17");
         let value = DecomposedFloat::from_f64(value);
-        check_pivots(&value);
+        check_pivots(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "3.844682652369816e17");
     }
@@ -1204,7 +1191,7 @@ mod tests {
             prop_assert_eq!(actual.len(), expected.len());
             // Check that the found representation round-trips correctly to `value`
             // (which the main criteria of its correctness).
-            prop_assert_eq!(value, actual.parse::<f64>().unwrap(), "{}", actual);
+            prop_assert_eq!(value, actual.parse::<f64>()?, "{}", actual);
         }
         Ok(())
     }
@@ -1227,7 +1214,7 @@ mod tests {
             assert_eq!(decomposed.mantissa, min_value.mantissa);
             assert_eq!(decomposed.exponent, exp);
 
-            check_pivots(&decomposed);
+            check_pivots(&decomposed).unwrap();
             let args = decomposed.format_exponential_shortest(CompileArgs::<128>::new());
             check_repr(value, args.as_str()).unwrap();
 
@@ -1238,11 +1225,20 @@ mod tests {
 
 #[cfg(test)]
 mod prop_tests {
+    use super::{
+        tests::{check_pivots, check_repr, subnormal},
+        *,
+    };
     use proptest::prelude::*;
 
-    use super::{tests::check_repr, *};
-
     proptest! {
+        #[test]
+        fn computing_pivots(value: f64) {
+            if value != 0.0 && value.is_finite() {
+                check_pivots(&DecomposedFloat::from_f64(value))?;
+            }
+        }
+
         #[test]
         fn exponential_formatting(value: f64, precision in 0_usize..=100) {
             let expected = format!("{value:.precision$e}");
@@ -1252,7 +1248,27 @@ mod prop_tests {
         }
 
         #[test]
+        fn exponential_formatting_for_subnormals(
+            mantissa in 1_u64..1 << 52,
+            precision in 0_usize..=100,
+        ) {
+            let value = subnormal(mantissa);
+            let expected = format!("{value:.precision$e}");
+            let base10 = DecomposedFloat::from_f64(value).to_base10();
+            let args = base10.format_exponential(CompileArgs::<128>::new(), precision);
+            prop_assert_eq!(args.as_str(), expected);
+        }
+
+        #[test]
         fn shortest_exponential_formatting(value: f64) {
+            let dec = DecomposedFloat::from_f64(value);
+            let args = dec.format_exponential_shortest(CompileArgs::<128>::new());
+            check_repr(value, args.as_str())?;
+        }
+
+        #[test]
+        fn shortest_exponential_formatting_for_subnormals(mantissa in 1_u64..1 << 52) {
+            let value = subnormal(mantissa);
             let dec = DecomposedFloat::from_f64(value);
             let args = dec.format_exponential_shortest(CompileArgs::<128>::new());
             check_repr(value, args.as_str())?;

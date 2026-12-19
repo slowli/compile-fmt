@@ -53,7 +53,7 @@ const fn round(value: u64, modulo: u64) -> u64 {
 }
 
 /// Rounding mode used in [`BigUint::shr10_assign()`].
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum RoundingMode {
     /// Round towards zero.
     Floor,
@@ -64,7 +64,7 @@ enum RoundingMode {
 }
 
 /// Outcome of the rounding operation in [`BigUint::shr10_assign()`].
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum RoundingOutcome {
     /// No rounding took place, i.e. no information about the number was lost.
     Exact,
@@ -110,6 +110,7 @@ impl BigUint {
         this
     }
 
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen due to checks
     const fn add(&self, other: &Self) -> Self {
         let mut value = Self([0_u64; LIMB_COUNT]);
         let mut carry = 0;
@@ -158,6 +159,7 @@ impl BigUint {
     const fn mul_pow5(&mut self, mut exp: usize) {
         /// Maximum k such that `5 ** k` fits in `u64`.
         const MAX_POW5: usize = 27;
+        #[allow(clippy::cast_possible_truncation)] // doesn't happen
         const MAX_POW5_VALUE: u64 = 5_u64.pow(MAX_POW5 as u32);
 
         while exp > MAX_POW5 {
@@ -404,6 +406,7 @@ impl Base10Float {
 
     /// Computes rounding pivots for this number, i.e. `self +- {plus, minus} * 2**(k - 1)`,
     /// where `k` is the original (base2) exponent.
+    #[allow(clippy::cast_sign_loss)] // doesn't happen due to checks
     const fn pivots(&mut self, original: &DecomposedFloat) -> (BigUint, BigUint) {
         if original.exponent > 0 {
             assert!(self.exponent == 0); // by construction
@@ -463,6 +466,7 @@ impl Base10Float {
         (lo, mantissa, hi)
     }
 
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
     const fn format_exponential_shortest<const CAP: usize>(
         mut self,
         mut args: CompileArgs<CAP>,
@@ -566,9 +570,6 @@ struct DecomposedFloat {
     is_negative: bool,
     mantissa: u64,
     exponent: i16,
-    // FIXME: describe meaning
-    plus: u8,
-    minus: u8,
 }
 
 impl DecomposedFloat {
@@ -599,28 +600,35 @@ impl DecomposedFloat {
                 is_negative,
                 mantissa,
                 exponent: 0,
-                // `plus` and `minus` are unused.
-                plus: 0,
-                minus: 0,
             };
         }
-
-        // Reduce to simplify computations for ints and the like.
-        // FIXME: reduce for fixed-precision formatting
-        /*let trailing_zeros = mantissa.trailing_zeros() as i16;
-        exponent += trailing_zeros;
-        mantissa >>= trailing_zeros;*/
 
         Self {
             is_negative,
             mantissa,
             exponent,
-            plus: 1, // FIXME: compute properly
-            minus: 1,
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen
+    const fn reduced(&self) -> Self {
+        let Self {
+            mut mantissa,
+            mut exponent,
+            ..
+        } = *self;
+        let trailing_zeros = mantissa.trailing_zeros() as i16;
+        exponent += trailing_zeros;
+        mantissa >>= trailing_zeros;
+        Self {
+            mantissa,
+            exponent,
+            is_negative: self.is_negative,
         }
     }
 
     /// Converts this number to base10 *losslessly*.
+    #[allow(clippy::cast_sign_loss)] // doesn't happen due to checks
     const fn to_base10(self) -> Base10Float {
         let mut mantissa = BigUint::new(self.mantissa);
         let exponent = if self.exponent >= 0 {
@@ -640,6 +648,16 @@ impl DecomposedFloat {
             mantissa,
             exponent,
         }
+    }
+
+    const fn format_exponential<const CAP: usize>(
+        &self,
+        args: CompileArgs<CAP>,
+        precision: usize,
+    ) -> CompileArgs<CAP> {
+        self.reduced()
+            .to_base10()
+            .format_exponential(args, precision)
     }
 
     const fn format_exponential_shortest<const CAP: usize>(
@@ -677,20 +695,23 @@ mod tests {
 
         let value = DecomposedFloat::from_f64(1.0);
         assert!(!value.is_negative);
-        assert_eq!(value.mantissa, 1);
-        assert_eq!(value.exponent, 0);
+        assert_eq!(value.mantissa, 1 << 52);
+        assert_eq!(value.exponent, -52);
+        let reduced = value.reduced();
+        assert_eq!(reduced.mantissa, 1);
+        assert_eq!(reduced.exponent, 0);
 
-        let value = DecomposedFloat::from_f64(1.5);
+        let value = DecomposedFloat::from_f64(1.5).reduced();
         assert!(!value.is_negative);
         assert_eq!(value.mantissa, 3);
         assert_eq!(value.exponent, -1);
 
-        let value = DecomposedFloat::from_f64(128.0);
+        let value = DecomposedFloat::from_f64(128.0).reduced();
         assert!(!value.is_negative);
         assert_eq!(value.mantissa, 1);
         assert_eq!(value.exponent, 7);
 
-        let value = DecomposedFloat::from_f64(0.12345);
+        let value = DecomposedFloat::from_f64(0.12345).reduced();
         assert!(!value.is_negative);
         assert_eq!(value.mantissa, 2_223_877_495_995_551);
         assert_eq!(value.exponent, -54);
@@ -822,7 +843,7 @@ mod tests {
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "1.234e3");
 
-        let value = DecomposedFloat::from_f64(-0.252525);
+        let value = DecomposedFloat::from_f64(-0.252_525);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-2.52525e-1");
 
@@ -955,23 +976,26 @@ mod tests {
         assert_eq!(format!("{value:e}"), "6.099e-320");
         assert_eq!(shortest_mantissa(value), (6099, 18));
 
-        let value = subnormal(123456789);
+        let value = subnormal(123_456_789);
         assert_eq!(format!("{value:e}"), "6.0995758e-316");
-        assert_eq!(shortest_mantissa(value), (60995758, 18));
+        assert_eq!(shortest_mantissa(value), (60_995_758, 18));
     }
 
     #[test]
     fn shortest_number_for_normals() {
         assert_eq!(shortest_mantissa(1.0), (1, 18));
-        assert_eq!(shortest_mantissa(1.000000000000001), (1000000000000001, 18));
         assert_eq!(
-            shortest_mantissa(1.0000000000000004),
-            (10000000000000004, 18)
+            shortest_mantissa(1.000_000_000_000_001),
+            (1_000_000_000_000_001, 18)
         );
-        assert_eq!(shortest_mantissa(1.234567e-9), (1234567, 18));
+        assert_eq!(
+            shortest_mantissa(1.000_000_000_000_000_4),
+            (10_000_000_000_000_004, 18)
+        );
+        assert_eq!(shortest_mantissa(1.234_567e-9), (1_234_567, 18));
         assert_eq!(shortest_mantissa(1e15), (1, 18));
         assert_eq!(shortest_mantissa(1e16), (1, 16));
-        assert_eq!(shortest_mantissa(1.2345e300), (12345, 18));
+        assert_eq!(shortest_mantissa(1.234_5e300), (12_345, 18));
     }
 
     #[test]
@@ -987,21 +1011,22 @@ mod tests {
 
     #[test]
     fn shortest_number_of_digits_17() {
-        let value = 4.0190268139220024e-84;
+        let value = 4.019_026_813_922_002_4e-84;
         let value = DecomposedFloat::from_f64(value);
         let mut base10 = value.to_base10();
         base10.round(LIMB_DECIMAL_DIGITS);
         let base10_mantissa = base10.mantissa.as_u64();
 
-        assert_eq!(base10_mantissa, 4019026813922002423);
+        assert_eq!(base10_mantissa, 4_019_026_813_922_002_423);
         //let (short, shift) = value.shorten_mantissa(base10_mantissa);
         //assert_eq!(short, 40190268139220024);
         //assert_eq!(shift, 18);
     }
 
+    #[allow(clippy::excessive_precision)] // used for illustration purposes
     #[test]
     fn shortest_exp_format_regression() {
-        let value = -701231358663595.25; // This is the exact presentable f64 value
+        let value = -701_231_358_663_595.25; // This is the exact presentable f64 value
         assert_eq!(format!("{value:e}"), "-7.012313586635953e14");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
@@ -1011,7 +1036,7 @@ mod tests {
 
     #[test]
     fn shortest_exp_format_zero_exponent() {
-        let value = -7103778753567618.0;
+        let value = -7_103_778_753_567_618.0;
         assert_eq!(format!("{value:e}"), "-7.103778753567618e15");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
@@ -1020,35 +1045,60 @@ mod tests {
 
     #[test]
     fn shortest_exp_format_corner_cases() {
-        let value = 1.8423472320288692e131;
+        let value = 1.842_347_232_028_869_2e131;
         assert_eq!(format!("{value:e}"), "1.8423472320288692e131");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "1.8423472320288692e131");
 
-        let value = -7484908220739990.0;
+        let value = -7_484_908_220_739_990.0;
         assert_eq!(format!("{value:e}"), "-7.48490822073999e15");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-7.48490822073999e15");
 
-        let value = -1.77033549220232e103;
+        let value = -1.770_335_492_202_32e103;
         assert_eq!(format!("{value:e}"), "-1.77033549220232e103");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-1.77033549220232e103");
 
-        let value = -1.267324743130563e-94;
+        let value = -1.267_324_743_130_563e-94;
         assert_eq!(format!("{value:e}"), "-1.267324743130563e-94");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "-1.267324743130563e-94");
 
-        let value = 3.844682652369816e17;
+        let value = 3.844_682_652_369_816e17;
         assert_eq!(format!("{value:e}"), "3.844682652369816e17");
         let value = DecomposedFloat::from_f64(value);
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "3.844682652369816e17");
+    }
+
+    #[test]
+    fn shortest_exp_format_for_smallest_mantissa() {
+        let min_value = DecomposedFloat::from_f64(f64::MIN_POSITIVE);
+        assert_eq!(min_value.mantissa, 1 << 52);
+        let min_exponent = min_value.exponent;
+        assert_eq!(min_exponent, -1_074);
+
+        let max_value = DecomposedFloat::from_f64(f64::MAX);
+        let max_exponent = max_value.exponent;
+        assert_eq!(max_exponent, 971);
+
+        let mut value_bits = 1_u64 << 52;
+        for exp in min_exponent..=max_exponent {
+            let value = f64::from_bits(value_bits);
+            let decomposed = DecomposedFloat::from_f64(value);
+            assert_eq!(decomposed.mantissa, min_value.mantissa);
+            assert_eq!(decomposed.exponent, exp);
+
+            let args = decomposed.format_exponential_shortest(CompileArgs::<128>::new());
+            assert_eq!(args.as_str(), format!("{value:e}"));
+
+            value_bits += 1 << 52; // increases exponent by 1
+        }
     }
 }
 
@@ -1067,6 +1117,7 @@ mod prop_tests {
             prop_assert_eq!(args.as_str(), expected);
         }
 
+        #[allow(clippy::float_cmp)] // the entire point of the test
         #[test]
         fn shortest_exponential_formatting(value: f64) {
             let expected = format!("{value:e}");

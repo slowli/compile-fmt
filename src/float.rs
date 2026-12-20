@@ -3,7 +3,6 @@
 use core::fmt;
 
 use crate::CompileArgs;
-use crate::argument::log10_ceil;
 
 /// Number of decimal digits in each [`BigUint`] limb. This is the maximum number of digits guaranteed to fit
 /// into `u64`.
@@ -32,31 +31,44 @@ const LIMB_BASE: u64 = 10_u64.pow(LIMB_DECIMAL_DIGITS as u32);
 /// i.e., `M` has 764 decimal digits and thus fits into `ceil(764 / 19) = 41` limbs.
 const LIMB_COUNT: usize = 41;
 
+const POW10: [u64; LIMB_DECIMAL_DIGITS + 1] = {
+    let mut powers = [1_u64; LIMB_DECIMAL_DIGITS + 1];
+    let mut i = 1;
+    while i <= LIMB_DECIMAL_DIGITS {
+        powers[i] = powers[i - 1] * 10;
+        i += 1;
+    }
+    powers
+};
+
 const fn max(x: usize, y: usize) -> usize {
     if x > y { x } else { y }
 }
 
-const fn pow10(exponent: usize) -> u64 {
-    const POWERS_10: [u64; LIMB_DECIMAL_DIGITS + 1] = {
-        let mut powers = [1_u64; LIMB_DECIMAL_DIGITS + 1];
-        let mut i = 1;
-        while i <= LIMB_DECIMAL_DIGITS {
-            powers[i] = powers[i - 1] * 10;
-            i += 1;
-        }
-        powers
-    };
-
-    POWERS_10[exponent]
-}
-
-/// Round to nearest, ties to even for a small value.
-const fn round(value: u64, modulo: u64) -> u64 {
-    let (mut output, remainder) = (value / modulo, value % modulo);
-    if remainder > modulo / 2 || (remainder == modulo / 2 && output % 2 == 1) {
-        output += 1;
+/// Returns the number of decimal digits in `x`.
+const fn digit_count(x: u64) -> usize {
+    match x {
+        0..=9 => 1,
+        10..=99 => 2,
+        100..=999 => 3,
+        1_000..=9_999 => 4,
+        10_000..=99_999 => 5,
+        100_000..=999_999 => 6,
+        1_000_000..=9_999_999 => 7,
+        10_000_000..=99_999_999 => 8,
+        100_000_000..=999_999_999 => 9,
+        1_000_000_000..=9_999_999_999 => 10,
+        10_000_000_000..=99_999_999_999 => 11,
+        100_000_000_000..=999_999_999_999 => 12,
+        1_000_000_000_000..=9_999_999_999_999 => 13,
+        10_000_000_000_000..=99_999_999_999_999 => 14,
+        100_000_000_000_000..=999_999_999_999_999 => 15,
+        1_000_000_000_000_000..=9_999_999_999_999_999 => 16,
+        10_000_000_000_000_000..=99_999_999_999_999_999 => 17,
+        100_000_000_000_000_000..=999_999_999_999_999_999 => 18,
+        1_000_000_000_000_000_000..=9_999_999_999_999_999_999 => 19,
+        _ => 20,
     }
-    output
 }
 
 /// Rounding mode used in [`BigUint::shr10_assign()`].
@@ -212,7 +224,7 @@ impl BigUint {
             limb_i -= 1;
         }
 
-        log10_ceil(self.digits[limb_i] as u128) + LIMB_DECIMAL_DIGITS * limb_i
+        digit_count(self.digits[limb_i]) + LIMB_DECIMAL_DIGITS * limb_i
     }
 
     const fn as_u64(&self) -> u64 {
@@ -285,14 +297,14 @@ impl BigUint {
         // Find the index of the limb with the last retained digit.
         let limb_i = shift10 / LIMB_DECIMAL_DIGITS;
         let mut shift10_in_limb = shift10 % LIMB_DECIMAL_DIGITS;
-        let mut pow10_modulo = pow10(shift10_in_limb);
+        let mut pow10_modulo = POW10[shift10_in_limb];
         let mut limb_i_with_remainder = limb_i;
 
         let remainder = if shift10_in_limb > 0 {
             // Modify the limbs before and including the found limb.
             let mut i = self.len - 1;
             let mut remainder = 0;
-            let remainder_pow10 = pow10(LIMB_DECIMAL_DIGITS - shift10_in_limb);
+            let remainder_pow10 = POW10[LIMB_DECIMAL_DIGITS - shift10_in_limb];
 
             while i >= limb_i {
                 let new_remainder = self.digits[i] % pow10_modulo;
@@ -306,7 +318,7 @@ impl BigUint {
             remainder
         } else {
             shift10_in_limb = LIMB_DECIMAL_DIGITS;
-            pow10_modulo = pow10(shift10_in_limb);
+            pow10_modulo = POW10[shift10_in_limb];
             limb_i_with_remainder -= 1;
             self.digits[limb_i_with_remainder] % pow10_modulo
         };
@@ -574,7 +586,16 @@ impl Base10Float {
             (0, 0)
         } else {
             let (lo, mantissa, hi) = self.scale_and_get_range(original);
-            Self::shorten_mantissa(mantissa, lo, hi)
+            let mut exp_shift = digit_count(hi) - 1;
+            let mut mantissa = Self::shorten_mantissa(mantissa, lo, hi);
+            debug_assert!(mantissa > 0);
+
+            // Trim trailing zeros
+            while mantissa % 10 == 0 {
+                mantissa /= 10;
+                exp_shift += 1;
+            }
+            (mantissa, exp_shift)
         };
         let start_pos = args.len;
         if mantissa >= 10 {
@@ -594,33 +615,38 @@ impl Base10Float {
     /// Technically, we don't need `mantissa` at all; we just need to find the maximum integer `k >= 0`
     /// for which there exists integer `m: lo < m * 10**k < hi`. However, most of impls (Rust included)
     /// prefer representations closer to the real value (`m * 10**k ≈ mantissa`).
-    const fn shorten_mantissa(mantissa: u64, lo: u64, hi: u64) -> (u64, usize) {
+    const fn shorten_mantissa(mantissa: u64, mut lo: u64, mut hi: u64) -> u64 {
+        /// Round to nearest, ties to even for a small value.
+        const fn round(value: u64, modulo: u64) -> u64 {
+            let (output, remainder) = (value / modulo, value % modulo);
+            output + (remainder >= modulo / 2) as u64
+        }
+
         debug_assert!(lo < mantissa && mantissa < hi);
 
-        let mut digits = 1;
-        let digit_count = log10_ceil(hi as u128);
-        while digits <= digit_count {
-            let modulo = pow10(digit_count - digits);
-            let mut rounded = round(mantissa, modulo);
-            if rounded == lo / modulo {
-                rounded += 1;
-            }
-            let scaled_rounded = rounded * modulo;
-            debug_assert!(lo < scaled_rounded);
+        let mut hi_is_exact = true;
+        let mut trimmed_digits = 0;
+        loop {
+            let next_lo = lo / 10;
+            hi_is_exact = hi_is_exact && hi % 10 == 0; // Updated before `hi` is updated!
+            let next_hi = hi / 10;
 
-            if scaled_rounded < hi {
-                let exp_bias = if rounded == pow10(digits) {
-                    // Overflow by the number of digits, can happen when rounding up
-                    rounded /= 10;
-                    digit_count
+            if next_lo == next_hi || (next_lo + 1 == next_hi && hi_is_exact) {
+                let mut rounded = if trimmed_digits == 0 {
+                    return mantissa;
                 } else {
-                    digit_count - 1
+                    round(mantissa, POW10[trimmed_digits])
                 };
-                return (rounded, exp_bias);
+                if rounded == lo {
+                    rounded += 1;
+                }
+                return rounded;
             }
-            digits += 1;
+
+            (lo, hi) = (next_lo, next_hi);
+            trimmed_digits += 1;
         }
-        unreachable!() // Because `lo + 1 < hi`, the full digit representation of `(lo + hi)/2` always fits.
+        // Because `lo + 1 < hi`, the full digit representation of `(lo + hi)/2` always fits.
     }
 
     #[allow(
@@ -628,10 +654,7 @@ impl Base10Float {
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss
     )]
-    const fn format_debug<const CAP: usize>(
-        mut self,
-        mut args: CompileArgs<CAP>,
-    ) -> CompileArgs<CAP> {
+    const fn format_debug<const CAP: usize>(self, _args: CompileArgs<CAP>) -> CompileArgs<CAP> {
         todo!()
     }
 }
@@ -821,6 +844,27 @@ mod tests {
         assert!(!value.is_negative);
         assert_eq!(value.mantissa, 2_223_877_495_995_551);
         assert_eq!(value.exponent, -54);
+    }
+
+    #[test]
+    fn log10_ceil_is_correct() {
+        for i in 0..10 {
+            assert_eq!(digit_count(i), 1, "{i}");
+        }
+        for i in 10..100 {
+            assert_eq!(digit_count(i), 2, "{i}");
+        }
+        for i in 100..1_000 {
+            assert_eq!(digit_count(i), 3, "{i}");
+        }
+
+        for (i, value) in POW10.iter().copied().enumerate().skip(1) {
+            let expected = i + 1;
+            assert_eq!(digit_count(value), expected, "{value}");
+            assert_eq!(digit_count(value - 1), expected - 1, "{value}");
+            assert_eq!(digit_count(value + 1), expected, "{value}");
+        }
+        assert_eq!(digit_count(u64::MAX), 20);
     }
 
     #[test]
@@ -1045,7 +1089,7 @@ mod tests {
         value
     }
 
-    fn shortest_mantissa(value: f64) -> (u64, usize) {
+    fn shortest_mantissa(value: f64) -> u64 {
         let value = DecomposedFloat::from_f64(value);
         let mut value_base10 = value.to_base10();
         let (lo, mantissa, hi) = value_base10.scale_and_get_range(&value);
@@ -1076,13 +1120,13 @@ mod tests {
         prop_assert!(prev_base10.exponent >= base10.exponent);
         let exp_diff = prev_base10.exponent - base10.exponent;
         if exp_diff > 0 {
-            prev_base10.mantissa.mul_assign(pow10(exp_diff as usize));
+            prev_base10.mantissa.mul_assign(POW10[exp_diff as usize]);
         }
 
         prop_assert!(next_base10.exponent >= base10.exponent);
         let exp_diff = next_base10.exponent - base10.exponent;
         if exp_diff > 0 {
-            next_base10.mantissa.mul_assign(pow10(exp_diff as usize));
+            next_base10.mantissa.mul_assign(POW10[exp_diff as usize]);
         }
 
         prop_assert_eq!(prev_base10.mantissa.add(&base10.mantissa), lo2);
@@ -1094,72 +1138,72 @@ mod tests {
     fn shortest_number_for_smallest_subnormals() {
         let value = subnormal(1);
         assert_eq!(format!("{value:e}"), "5e-324");
-        assert_eq!(shortest_mantissa(value), (5, 18));
+        assert_eq!(shortest_mantissa(value), 5);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(2);
         assert_eq!(format!("{value:e}"), "1e-323");
-        assert_eq!(shortest_mantissa(value), (1, 19));
+        assert_eq!(shortest_mantissa(value), 1);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(3);
         assert_eq!(format!("{value:e}"), "1.5e-323");
-        assert_eq!(shortest_mantissa(value), (15, 18));
+        assert_eq!(shortest_mantissa(value), 15);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(4);
         assert_eq!(format!("{value:e}"), "2e-323");
-        assert_eq!(shortest_mantissa(value), (2, 18));
+        assert_eq!(shortest_mantissa(value), 2);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(10);
         assert_eq!(format!("{value:e}"), "5e-323");
-        assert_eq!(shortest_mantissa(value), (5, 18));
+        assert_eq!(shortest_mantissa(value), 5);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(100);
         assert_eq!(format!("{value:e}"), "4.94e-322");
-        assert_eq!(shortest_mantissa(value), (494, 18));
+        assert_eq!(shortest_mantissa(value), 494);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(12345);
         assert_eq!(format!("{value:e}"), "6.099e-320");
-        assert_eq!(shortest_mantissa(value), (6099, 18));
+        assert_eq!(shortest_mantissa(value), 6099);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
 
         let value = subnormal(123_456_789);
         assert_eq!(format!("{value:e}"), "6.0995758e-316");
-        assert_eq!(shortest_mantissa(value), (60_995_758, 18));
+        assert_eq!(shortest_mantissa(value), 60_995_758);
         check_range(&DecomposedFloat::from_f64(value)).unwrap();
     }
 
     #[test]
     fn shortest_number_for_normals() {
-        assert_eq!(shortest_mantissa(1.0), (1, 18));
+        assert_eq!(shortest_mantissa(1.0), 1);
         check_range(&DecomposedFloat::from_f64(1.0)).unwrap();
 
         assert_eq!(
             shortest_mantissa(1.000_000_000_000_001),
-            (1_000_000_000_000_001, 18)
+            1_000_000_000_000_001
         );
         check_range(&DecomposedFloat::from_f64(1.000_000_000_000_001)).unwrap();
 
         assert_eq!(
             shortest_mantissa(1.000_000_000_000_000_4),
-            (10_000_000_000_000_004, 18)
+            10_000_000_000_000_004
         );
         check_range(&DecomposedFloat::from_f64(1.000_000_000_000_000_4)).unwrap();
 
-        assert_eq!(shortest_mantissa(1.234_567e-9), (1_234_567, 18));
+        assert_eq!(shortest_mantissa(1.234_567e-9), 1_234_567);
         check_range(&DecomposedFloat::from_f64(1.234_567e-9)).unwrap();
 
-        assert_eq!(shortest_mantissa(1e15), (1, 18));
+        assert_eq!(shortest_mantissa(1e15), 1);
         check_range(&DecomposedFloat::from_f64(1e15)).unwrap();
 
-        assert_eq!(shortest_mantissa(1e16), (1, 16));
+        assert_eq!(shortest_mantissa(1e16), 1);
         check_range(&DecomposedFloat::from_f64(1e16)).unwrap();
 
-        assert_eq!(shortest_mantissa(1.234_5e300), (12_345, 18));
+        assert_eq!(shortest_mantissa(1.234_5e300), 12_345);
         check_range(&DecomposedFloat::from_f64(1.234_5e300)).unwrap();
     }
 
@@ -1184,8 +1228,7 @@ mod tests {
         let value = DecomposedFloat::from_f64(value);
         check_range(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
-        // Differs from Rust! (but is the same as e.g. Python)
-        assert_eq!(args.as_str(), "-7.012313586635952e14");
+        assert_eq!(args.as_str(), "-7.012313586635953e14");
     }
 
     #[test]
@@ -1234,6 +1277,12 @@ mod tests {
         check_range(&value).unwrap();
         let args = value.format_exponential_shortest(CompileArgs::<128>::new());
         assert_eq!(args.as_str(), "3.844682652369816e17");
+
+        let value = -1.4377014141938206e16;
+        assert_eq!(format!("{value:e}"), "-1.4377014141938206e16");
+        let value = DecomposedFloat::from_f64(value);
+        let args = value.format_exponential_shortest(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), "-1.4377014141938206e16");
     }
 
     #[allow(clippy::float_cmp)] // the entire point of the test

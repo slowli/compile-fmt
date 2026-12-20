@@ -63,7 +63,6 @@ impl Argument<'_> {
     }
 }
 
-// FIXME: move to utils
 pub(crate) const fn log10_ceil(mut value: u128) -> usize {
     if value == 0 {
         return 1;

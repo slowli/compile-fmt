@@ -12,6 +12,9 @@ const LIMB_DECIMAL_DIGITS: usize = 19;
 #[allow(clippy::cast_possible_truncation)] // doesn't happen
 const LIMB_BASE: u64 = 10_u64.pow(LIMB_DECIMAL_DIGITS as u32);
 
+// FIXME: can scale numbers by 10**q for efficiency gain. Need to efficiently compute `m * 5**a / 2**b`
+//   and `m * 2**a / 5**b`.
+
 /// Number of [`BigUint`] limbs sufficient for lossless multiplication.
 ///
 /// We need enough limbs to compute
@@ -28,6 +31,10 @@ const LIMB_BASE: u64 = 10_u64.pow(LIMB_DECIMAL_DIGITS as u32);
 ///
 /// i.e., `M` has 764 decimal digits and thus fits into `ceil(764 / 19) = 41` limbs.
 const LIMB_COUNT: usize = 41;
+
+const fn max(x: usize, y: usize) -> usize {
+    if x > y { x } else { y }
+}
 
 const fn pow10(exponent: usize) -> u64 {
     const POWERS_10: [u64; LIMB_DECIMAL_DIGITS + 1] = {
@@ -76,12 +83,15 @@ enum RoundingOutcome {
 ///
 /// Importantly, limbs are base `LIMB_BASE = 10 ** 19`, not ordinary `2 ** 64`!
 #[derive(Clone, Copy, PartialEq)]
-struct BigUint([u64; LIMB_COUNT]);
+struct BigUint {
+    digits: [u64; LIMB_COUNT],
+    len: usize,
+}
 
 impl fmt::Debug for BigUint {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut is_significant = false;
-        for &limb in self.0.iter().rev() {
+        for &limb in self.digits[..self.len].iter().rev() {
             let is_first = limb != 0 && !is_significant;
             if limb != 0 {
                 is_significant = true;
@@ -105,19 +115,24 @@ impl BigUint {
         assert!(small < LIMB_BASE);
         // We call this method with `small` being the mantissa, i.e. `small <= 2 ** 53 - 1`.
 
-        let mut this = Self([0_u64; LIMB_COUNT]);
-        this.0[0] = small;
+        let mut this = Self {
+            digits: [0_u64; LIMB_COUNT],
+            len: 1,
+        };
+        this.digits[0] = small;
         this
     }
 
     #[allow(clippy::cast_possible_truncation)] // doesn't happen due to checks
     const fn add(&self, other: &Self) -> Self {
-        let mut value = Self([0_u64; LIMB_COUNT]);
+        let mut digits = [0_u64; LIMB_COUNT];
+        let mut len = max(self.len, other.len);
         let mut carry = 0;
         let mut limb_i = 0;
-        while limb_i < LIMB_COUNT {
-            let limb = self.0[limb_i] as u128 + other.0[limb_i] as u128 + carry;
-            value.0[limb_i] = if limb >= LIMB_BASE as u128 {
+
+        while limb_i < len {
+            let limb = self.digits[limb_i] as u128 + other.digits[limb_i] as u128 + carry;
+            digits[limb_i] = if limb >= LIMB_BASE as u128 {
                 carry = 1;
                 (limb - LIMB_BASE as u128) as u64
             } else {
@@ -126,26 +141,37 @@ impl BigUint {
             };
             limb_i += 1;
         }
-        value
+
+        if carry != 0 {
+            digits[len] = carry as u64;
+            len += 1;
+        }
+        Self { digits, len }
     }
 
     const fn sub(&self, other: &Self) -> Self {
-        let mut value = Self([0_u64; LIMB_COUNT]);
+        debug_assert!(other.len <= self.len);
+
+        let mut digits = [0_u64; LIMB_COUNT];
         let mut carry = 0;
         let mut limb_i = 0;
-        while limb_i < LIMB_COUNT {
-            let to_sub = other.0[limb_i] + carry;
-            value.0[limb_i] = if self.0[limb_i] >= to_sub {
+        while limb_i < self.len {
+            let to_sub = other.digits[limb_i] + carry;
+            digits[limb_i] = if self.digits[limb_i] >= to_sub {
                 carry = 0;
-                self.0[limb_i] - to_sub
+                self.digits[limb_i] - to_sub
             } else {
                 carry = 1;
-                LIMB_BASE - to_sub + self.0[limb_i]
+                LIMB_BASE - to_sub + self.digits[limb_i]
             };
             limb_i += 1;
         }
         assert!(carry == 0, "underflow during subtraction");
-        value
+        // Length can be overestimated, but it's OK for the use cases
+        Self {
+            digits,
+            len: self.len,
+        }
     }
 
     const fn mul_pow2(&mut self, mut exp: usize) {
@@ -157,76 +183,96 @@ impl BigUint {
     }
 
     const fn mul_pow5(&mut self, mut exp: usize) {
-        /// Maximum k such that `5 ** k` fits in `u64`.
-        const MAX_POW5: usize = 27;
-        #[allow(clippy::cast_possible_truncation)] // doesn't happen
-        const MAX_POW5_VALUE: u64 = 5_u64.pow(MAX_POW5 as u32);
+        /// Maximum power of 5 that fits into `u64`.
+        const MAX_EXP5: usize = 27;
+        const POW5: [u64; MAX_EXP5 + 1] = {
+            let mut powers = [1_u64; MAX_EXP5 + 1];
+            let mut i = 1;
+            while i <= MAX_EXP5 {
+                powers[i] = powers[i - 1] * 5;
+                i += 1;
+            }
+            powers
+        };
 
-        while exp > MAX_POW5 {
-            self.mul_assign(MAX_POW5_VALUE);
-            exp -= MAX_POW5;
+        while exp > MAX_EXP5 {
+            self.mul_assign(POW5[MAX_EXP5]);
+            exp -= MAX_EXP5;
         }
-        while exp > 0 {
-            self.mul_assign(5);
-            exp -= 1;
-        }
+        self.mul_assign(POW5[exp]);
     }
 
     /// Computes the number of decimal digits in this integer, i.e., `ceil(log10(_))`.
     const fn digit_count(&self) -> usize {
-        let mut limb_i = LIMB_COUNT - 1;
-        while self.0[limb_i] == 0 {
+        let mut limb_i = self.len - 1;
+        while self.digits[limb_i] == 0 {
             if limb_i == 0 {
                 return 1;
             }
             limb_i -= 1;
         }
 
-        log10_ceil(self.0[limb_i] as u128) + LIMB_DECIMAL_DIGITS * limb_i
+        log10_ceil(self.digits[limb_i] as u128) + LIMB_DECIMAL_DIGITS * limb_i
     }
 
     const fn as_u64(&self) -> u64 {
         if cfg!(debug_assertions) {
             let mut i = 1;
             while i < LIMB_DECIMAL_DIGITS {
-                debug_assert!(self.0[i] == 0);
+                debug_assert!(self.digits[i] == 0);
                 i += 1;
             }
         }
-        self.0[0]
+        self.digits[0]
     }
 
     /// Adds a small integer to this integer in place.
     const fn add_assign(&mut self, rhs: u64) {
-        assert!(rhs < LIMB_BASE);
+        debug_assert!(rhs < LIMB_BASE);
 
         let mut limb_i = 0;
         let mut carry = rhs;
-        while limb_i < LIMB_COUNT {
-            self.0[limb_i] += carry;
-            if self.0[limb_i] >= LIMB_BASE {
-                carry = self.0[limb_i] - LIMB_BASE;
-                self.0[limb_i] -= LIMB_BASE;
+        while limb_i < self.len {
+            self.digits[limb_i] += carry;
+            if self.digits[limb_i] >= LIMB_BASE {
+                carry = self.digits[limb_i] - LIMB_BASE;
+                self.digits[limb_i] -= LIMB_BASE;
             } else {
+                carry = 0; // no need to perform further computations
                 break;
             }
             limb_i += 1;
+        }
+
+        if carry > 0 {
+            self.digits[limb_i] = carry;
+            self.len += 1;
         }
     }
 
     /// Multiplies this integer by a small integer in place.
     #[allow(clippy::cast_possible_truncation)] // doesn't happen; `LIMB_BASE` fits into `u64`
     const fn mul_assign(&mut self, rhs: u64) {
+        assert!(rhs > 0);
+        if rhs == 1 {
+            return; // No-op
+        }
+
         let rhs = rhs as u128;
         let mut carry = 0_u128;
 
         let mut limb_i = 0;
-        while limb_i < LIMB_COUNT {
-            let product = self.0[limb_i] as u128 * rhs + carry;
-
+        while limb_i < self.len {
+            let product = self.digits[limb_i] as u128 * rhs + carry;
             carry = product / LIMB_BASE as u128;
-            self.0[limb_i] = (product % LIMB_BASE as u128) as u64;
+            self.digits[limb_i] = (product % LIMB_BASE as u128) as u64;
             limb_i += 1;
+        }
+
+        if carry > 0 {
+            debug_assert!(carry < LIMB_BASE as u128);
+            self.digits[limb_i] = carry as u64;
+            self.len += 1;
         }
     }
 
@@ -244,13 +290,13 @@ impl BigUint {
 
         let remainder = if shift10_in_limb > 0 {
             // Modify the limbs before and including the found limb.
-            let mut i = LIMB_COUNT - 1;
+            let mut i = self.len - 1;
             let mut remainder = 0;
             let remainder_pow10 = pow10(LIMB_DECIMAL_DIGITS - shift10_in_limb);
 
             while i >= limb_i {
-                let new_remainder = self.0[i] % pow10_modulo;
-                self.0[i] = self.0[i] / pow10_modulo + remainder * remainder_pow10;
+                let new_remainder = self.digits[i] % pow10_modulo;
+                self.digits[i] = self.digits[i] / pow10_modulo + remainder * remainder_pow10;
                 remainder = new_remainder;
                 if i == 0 {
                     break; // avoid underflow
@@ -262,14 +308,14 @@ impl BigUint {
             shift10_in_limb = LIMB_DECIMAL_DIGITS;
             pow10_modulo = pow10(shift10_in_limb);
             limb_i_with_remainder -= 1;
-            self.0[limb_i_with_remainder] % pow10_modulo
+            self.digits[limb_i_with_remainder] % pow10_modulo
         };
 
         let mut has_positive_tail = false;
         let mut i = limb_i_with_remainder;
         while i > 0 {
             i -= 1;
-            if self.0[i] != 0 {
+            if self.digits[i] != 0 {
                 has_positive_tail = true;
                 break;
             }
@@ -284,7 +330,7 @@ impl BigUint {
                 } else if remainder == pow10_modulo / 2 {
                     // Check the remaining limbs. If any of them is positive, we always round up; if all are zero,
                     // we round up iff the last retained digit is odd ("ties to even").
-                    has_positive_tail || self.0[limb_i] % 2 != 0
+                    has_positive_tail || self.digits[limb_i] % 2 != 0
                 } else {
                     false
                 }
@@ -294,15 +340,16 @@ impl BigUint {
         // Now, move all limbs if needed and zero out the unused ones.
         if limb_i > 0 {
             let mut i = 0;
-            while i < LIMB_COUNT {
-                self.0[i] = if i + limb_i < LIMB_COUNT {
-                    self.0[i + limb_i]
+            while i < self.len {
+                self.digits[i] = if i + limb_i < self.len {
+                    self.digits[i + limb_i]
                 } else {
                     0
                 };
                 i += 1;
             }
         }
+        self.len -= limb_i;
 
         if round_up {
             self.add_assign(1);
@@ -317,14 +364,14 @@ impl BigUint {
 
     /// Writes this number into `args` without any conversions.
     const fn format<const CAP: usize>(&self, mut args: CompileArgs<CAP>) -> CompileArgs<CAP> {
-        let mut limb_i = LIMB_COUNT - 1;
-        while limb_i > 0 && self.0[limb_i] == 0 {
+        let mut limb_i = self.len - 1;
+        while limb_i > 0 && self.digits[limb_i] == 0 {
             limb_i -= 1;
         }
 
         let mut width = None;
         loop {
-            let limb = self.0[limb_i] as u128;
+            let limb = self.digits[limb_i] as u128;
             args = args.write_u128_generic(limb, width);
 
             if limb_i == 0 {
@@ -338,7 +385,7 @@ impl BigUint {
 }
 
 /// Lossless base10 presentation of a floating-point value.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Base10Float {
     is_negative: bool,
     mantissa: BigUint,
@@ -425,9 +472,9 @@ impl Base10Float {
             if is_min_mantissa {
                 if original.exponent == 1 {
                     // value == 2**53, plus = 1, minus = 1/2. Rescale by 10 to have an integer low bound.
-                    debug_assert!(self.mantissa.0[0] == 1 << 53);
+                    debug_assert!(self.mantissa.digits[0] == 1 << 53);
                     let new_mantissa = 10 * (1 << 53);
-                    self.mantissa.0[0] = new_mantissa;
+                    self.mantissa.digits[0] = new_mantissa;
                     self.exponent = -1;
                     return (
                         BigUint::new(new_mantissa - 5),
@@ -476,12 +523,12 @@ impl Base10Float {
     /// is less than 19 digits that fit into `u64`.
     const fn scale_and_get_range(&mut self, original: &DecomposedFloat) -> (u64, u64, u64) {
         const fn saturate_as_u64(value: &BigUint) -> (u64, bool) {
-            if value.0[1] != 0 {
+            if value.digits[1] != 0 {
                 // It's sufficient to check the 2nd limb because high bounds are not *that* large
                 // to spill into the third and following limbs.
                 (u64::MAX, true)
             } else {
-                (value.0[0], false)
+                (value.digits[0], false)
             }
         }
 
@@ -730,15 +777,18 @@ mod tests {
 
     impl BigUint {
         fn parse(mut s: &str) -> Self {
-            let mut limbs = [0; LIMB_COUNT];
+            let mut digits = [0; LIMB_COUNT];
             let mut limb_i = 0;
             while !s.is_empty() {
                 let tail;
                 (s, tail) = s.split_at(s.len().saturating_sub(LIMB_DECIMAL_DIGITS));
-                limbs[limb_i] = tail.parse().expect("invalid string");
+                digits[limb_i] = tail.parse().expect("invalid string");
                 limb_i += 1;
             }
-            Self(limbs)
+            Self {
+                digits,
+                len: limb_i,
+            }
         }
     }
 
@@ -846,7 +896,9 @@ mod tests {
     fn exponential_format_zero() {
         assert_eq!(format!("{:.0e}", 0.0), "0e0");
         let value = DecomposedFloat::from_f64(0.0).to_base10();
-        let args = value.format_exponential(CompileArgs::<128>::new(), 0);
+        let args = value
+            .clone()
+            .format_exponential(CompileArgs::<128>::new(), 0);
         assert_eq!(args.as_str(), "0e0");
 
         assert_eq!(format!("{:.1e}", 0.0), "0.0e0");
@@ -858,7 +910,9 @@ mod tests {
     fn exponential_format_negative_zero() {
         assert_eq!(format!("{:.0e}", -0.0), "-0e0");
         let value = DecomposedFloat::from_f64(-0.0).to_base10();
-        let args = value.format_exponential(CompileArgs::<128>::new(), 0);
+        let args = value
+            .clone()
+            .format_exponential(CompileArgs::<128>::new(), 0);
         assert_eq!(args.as_str(), "-0e0");
 
         assert_eq!(format!("{:.1e}", -0.0), "-0.0e0");

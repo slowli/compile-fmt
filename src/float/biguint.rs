@@ -3,7 +3,7 @@
 use core::fmt;
 
 use super::{RoundingMode, RoundingOutcome, digit_count, max};
-use crate::CompileArgs;
+use crate::CompileArgsMut;
 
 /// Number of decimal digits in each [`BigUint`] limb. This is the maximum number of digits guaranteed to fit
 /// into `u64`.
@@ -353,10 +353,7 @@ impl BigUint {
     }
 
     /// Writes this number into `args` without any conversions.
-    pub(super) const fn format<const CAP: usize>(
-        &self,
-        mut args: CompileArgs<CAP>,
-    ) -> CompileArgs<CAP> {
+    pub(super) const fn format(&self, args: &mut CompileArgsMut<'_>) {
         let mut limb_i = self.len - 1;
         while limb_i > 0 && self.digits[limb_i] == 0 {
             limb_i -= 1;
@@ -365,7 +362,7 @@ impl BigUint {
         let mut width = None;
         loop {
             let limb = self.digits[limb_i] as u128;
-            args = args.write_u128_generic(limb, width);
+            args.write_u128_generic(limb, width);
 
             if limb_i == 0 {
                 break;
@@ -373,6 +370,5 @@ impl BigUint {
             limb_i -= 1;
             width = Some(LIMB_DECIMAL_DIGITS); // pad all subsequent limbs with zeros
         }
-        args
     }
 }

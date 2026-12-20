@@ -3,7 +3,7 @@
 use core::fmt;
 
 use crate::{
-    CompileArgs,
+    CompileArgs, CompileArgsMut,
     float::FloatFormat,
     format::{ConstDefault, Fmt, FormatArgument, Pad, StrFormat, StrLength},
     utils::{ClippedStr, assert_is_ascii, count_chars},
@@ -80,44 +80,38 @@ pub(crate) const fn log10_ceil(mut value: u128) -> usize {
     log
 }
 
-impl<const CAP: usize> CompileArgs<CAP> {
-    pub(crate) const fn write_u128_generic(self, mut value: u128, width: Option<usize>) -> Self {
+impl CompileArgsMut<'_> {
+    pub(crate) const fn write_u128_generic(&mut self, mut value: u128, width: Option<usize>) {
         let width = match width {
             Some(width) => width,
             None => log10_ceil(value),
         };
-        let new_len = self.len + width;
-        let mut buffer = self.buffer;
+        let new_len = *self.len + width;
         let mut pos = new_len - 1;
 
         loop {
-            buffer[pos] = b'0' + (value % 10) as u8;
-            if pos == self.len {
+            self.buffer[pos] = b'0' + (value % 10) as u8;
+            if pos == *self.len {
                 break;
             }
             value /= 10;
             pos -= 1;
         }
-        Self {
-            buffer,
-            len: new_len,
+        *self.len = new_len;
+    }
+
+    const fn write_u128(&mut self, value: u128) {
+        self.write_u128_generic(value, None);
+    }
+
+    pub(crate) const fn write_i128(&mut self, value: i128) {
+        if value < 0 {
+            self.write_char('-');
         }
+        self.write_u128(value.unsigned_abs());
     }
 
-    const fn write_u128(self, value: u128) -> Self {
-        self.write_u128_generic(value, None)
-    }
-
-    pub(crate) const fn write_i128(self, value: i128) -> Self {
-        let this = if value < 0 {
-            self.write_char('-')
-        } else {
-            self
-        };
-        this.write_u128(value.unsigned_abs())
-    }
-
-    pub(crate) const fn format_arg(mut self, arg: Argument) -> Self {
+    pub(crate) const fn format_arg(&mut self, arg: Argument) {
         let pad_after = 'compute_pad: {
             if let Some(pad) = &arg.pad {
                 // Check if the argument must be padded.
@@ -126,7 +120,7 @@ impl<const CAP: usize> CompileArgs<CAP> {
                     let (pad_before, pad_after) = pad.compute_padding(non_padded_len.chars);
                     let mut count = 0;
                     while count < pad_before {
-                        self = self.write_char(pad.using);
+                        self.write_char(pad.using);
                         count += 1;
                     }
                     break 'compute_pad Some((pad_after, pad.using));
@@ -135,22 +129,21 @@ impl<const CAP: usize> CompileArgs<CAP> {
             None
         };
 
-        self = match arg.inner {
+        match arg.inner {
             ArgumentInner::Str(s, fmt) => self.write_str(s, fmt),
             // chars and ints are not affected by format so far (i.e., not clipped)
             ArgumentInner::Char(c) => self.write_char(c),
             ArgumentInner::Int(value) => self.write_i128(value),
             ArgumentInner::UnsignedInt(value) => self.write_u128(value),
             ArgumentInner::Float(value, fmt) => self.write_f64(value, fmt),
-        };
+        }
         if let Some((pad_after, using)) = pad_after {
             let mut count = 0;
             while count < pad_after {
-                self = self.write_char(using);
+                self.write_char(using);
                 count += 1;
             }
         }
-        self
     }
 }
 

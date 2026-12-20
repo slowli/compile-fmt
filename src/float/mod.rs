@@ -3,7 +3,7 @@
 use core::num::FpCategory;
 
 use self::decoding::DecomposedFloat;
-use crate::{CompileArgs, format::ConstDefault};
+use crate::{CompileArgsMut, format::ConstDefault};
 
 mod biguint;
 mod decoding;
@@ -136,18 +136,20 @@ enum RoundingOutcome {
     Rounded,
 }
 
-impl<const CAP: usize> CompileArgs<CAP> {
-    pub(crate) const fn write_f64(self, value: f64, format: FloatFormat) -> Self {
+impl CompileArgsMut<'_> {
+    pub(crate) const fn write_f64(&mut self, value: f64, format: FloatFormat) {
         match value.classify() {
             FpCategory::Infinite => {
-                return self.write_str_bytes(if value.is_sign_negative() {
+                self.write_str_bytes(if value.is_sign_negative() {
                     b"-inf"
                 } else {
                     b"inf"
                 });
+                return;
             }
             FpCategory::Nan => {
-                return self.write_str_bytes(b"NaN");
+                self.write_str_bytes(b"NaN");
+                return;
             }
             FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
                 // proceed with formatting

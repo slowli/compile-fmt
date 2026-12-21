@@ -1,0 +1,560 @@
+//! Floating-point decoding logic.
+
+#[cfg(test)]
+use proptest::prelude::*;
+
+use super::biguint::{BigUint, LIMB_DECIMAL_DIGITS, POW10};
+use super::{RoundingMode, RoundingOutcome, digit_count};
+use crate::CompileArgs;
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DecomposedFloat {
+    is_negative: bool,
+    mantissa: u64,
+    exponent: i16,
+}
+
+impl DecomposedFloat {
+    #[allow(clippy::cast_possible_truncation)]
+    pub(super) const fn new(value: f64) -> Self {
+        const SIGN_MASK: u64 = 1 << 63;
+        const FRACTION_MASK: u64 = (1 << 52) - 1;
+        const EXPONENT_MASK: u64 = 0x7ff << 52;
+
+        assert!(!value.is_nan() && value.is_finite());
+
+        let bits = value.to_bits();
+        let is_negative = bits & SIGN_MASK != 0;
+        let exponent = ((bits & EXPONENT_MASK) >> 52) as i16 - 1_023;
+        let mut exponent = exponent - 52;
+        let mut mantissa = bits & FRACTION_MASK;
+        if value.is_normal() {
+            mantissa += 1 << 52;
+        } else {
+            // Subnormal value; need to increase the exponent by 1 as per IEEE 754 spec
+            exponent += 1;
+        }
+        // At this point: abs(value) == 2 ** exponent * mantissa
+
+        if mantissa == 0 {
+            // Special case for zeros
+            return Self {
+                is_negative,
+                mantissa,
+                exponent: 0,
+            };
+        }
+
+        Self {
+            is_negative,
+            mantissa,
+            exponent,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn mantissa(&self) -> u64 {
+        self.mantissa
+    }
+
+    #[cfg(test)]
+    pub(super) fn exponent(&self) -> i16 {
+        self.exponent
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen
+    const fn reduced(&self) -> Self {
+        let Self {
+            mut mantissa,
+            mut exponent,
+            ..
+        } = *self;
+        if mantissa != 0 {
+            let trailing_zeros = mantissa.trailing_zeros() as i16;
+            exponent += trailing_zeros;
+            mantissa >>= trailing_zeros;
+        }
+        Self {
+            mantissa,
+            exponent,
+            is_negative: self.is_negative,
+        }
+    }
+
+    /// Converts this number to base10 *losslessly*.
+    #[allow(clippy::cast_sign_loss)] // doesn't happen due to checks
+    const fn to_base10(self) -> Base10Float {
+        let mut mantissa = BigUint::new(self.mantissa);
+        let exponent = if self.exponent >= 0 {
+            // The value is an integer; compute it as a `BigUint`.
+            mantissa.mul_pow2(self.exponent as usize);
+            0
+        } else {
+            // The value is `m * 2 ** -k` where `k > 0`. Convert it to base10 as
+            //
+            //    (m * 5 ** k) * (2 ** -k * 5 ** -k) = (m * 5 ** k) * 10 ** -k.
+            mantissa.mul_pow5(-self.exponent as usize);
+            self.exponent
+        };
+
+        Base10Float {
+            is_negative: self.is_negative,
+            mantissa,
+            exponent,
+        }
+    }
+
+    pub(super) const fn format_exponential<const CAP: usize>(
+        &self,
+        args: CompileArgs<CAP>,
+        precision: usize,
+    ) -> CompileArgs<CAP> {
+        self.reduced()
+            .to_base10()
+            .format_exponential(args, precision)
+    }
+
+    pub(super) const fn format_exponential_shortest<const CAP: usize>(
+        &self,
+        args: CompileArgs<CAP>,
+    ) -> CompileArgs<CAP> {
+        self.to_base10().format_exponential_shortest(args, self)
+    }
+}
+
+/// Lossless base10 presentation of a floating-point value.
+#[derive(Debug, Clone)]
+struct Base10Float {
+    is_negative: bool,
+    mantissa: BigUint,
+    exponent: i16,
+}
+
+impl Base10Float {
+    /// Retains no more than the specified number of total (!) decimal digits in this value.
+    /// Returns the exponent shift.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
+    const fn round(&mut self, precision: usize) -> usize {
+        let mut digit_count = self.mantissa.digit_count();
+        let mut exp_shift = 0;
+        while digit_count > precision {
+            // Example: 12345e-7 -> 123e-5
+            let shift = digit_count - precision;
+            self.mantissa.shr10_assign(shift, RoundingMode::Round);
+            exp_shift += shift;
+            self.exponent += shift as i16;
+
+            // Corner case: as a result of rounding up, `self.mantissa` can still have more digits than necessary.
+            // That's why we use a loop above, not an `if`. In practice, the loop can spin no longer than 2 iterations.
+            digit_count = self.mantissa.digit_count();
+        }
+        exp_shift
+    }
+
+    /// Writes this value in the exponential format with the provided precision (exact number of decimal
+    /// digits after the decimal dot).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    // ^ triggered by exponent value conversions; exponents are small enough for it not to be an issue
+    const fn format_exponential<const CAP: usize>(
+        mut self,
+        mut args: CompileArgs<CAP>,
+        precision: usize,
+    ) -> CompileArgs<CAP> {
+        if self.is_negative {
+            args = args.write_char('-');
+        }
+
+        self.round(precision + 1);
+
+        let start_pos = args.len;
+        if precision > 0 {
+            // Write '.' at the start of the number; we'll swap it with the first digit afterwards.
+            args = args.write_char('.');
+        }
+        args = self.mantissa.format(args);
+
+        if precision > 0 {
+            // Swap '.' with the first written digit
+            args.buffer.swap(start_pos, start_pos + 1);
+            // Pad the mantissa with '0's if necessary
+            while args.len <= start_pos + precision + 1 {
+                args = args.write_char('0');
+            }
+        }
+
+        args = args.write_char('e');
+        // Example: 12345e-7 = 1.2345e-3
+        let exponent = self.exponent as i32 + (self.mantissa.digit_count() as i32 - 1);
+        args = args.write_i128(exponent as i128);
+        args
+    }
+
+    /// Computes the mantissas for the rounding range of this number, i.e. the range numbers in which
+    /// have `self` as the closest presentable `f64` number.
+    ///
+    /// The range is computed as `self + {plus, -minus} * 2**(k - 1)`, where `k` is the original (base2) exponent,
+    /// and `plus > 0`, `minus > 0` are small integers.
+    #[allow(clippy::cast_sign_loss)] // doesn't happen due to checks
+    const fn range_mantissas(&mut self, original: &DecomposedFloat) -> (BigUint, BigUint) {
+        // Usually, the low / high neighbors of a value `m * 2**k` are `(m +- 1) * 2**k`,
+        // which means that the range ends are at distances `plus = minus = 1`.
+        // If `m` is the lowest possible one for normals (`2 ** 52`), then the lower neighbor
+        // is actually `(2**53 - 1) * 2**(k - 1)`, which is 2 times closer to the value;
+        // i.e., in this case `plus = 1`, `minus = 1/2`.
+        let is_min_mantissa = original.mantissa == 1 << 52;
+
+        let (minus, plus) = if original.exponent > 0 {
+            debug_assert!(self.exponent == 0); // by construction
+
+            let mut pow2 = BigUint::new(1);
+            if is_min_mantissa {
+                if original.exponent == 1 {
+                    // value == 2**53, plus = 1, minus = 1/2. Rescale by 10 to have an integer low bound.
+                    debug_assert!(self.mantissa.as_u64() == 1 << 53);
+                    let new_mantissa = 10 << 53;
+                    self.mantissa = BigUint::new(new_mantissa);
+                    self.exponent = -1;
+                    return (
+                        BigUint::new(new_mantissa - 5),
+                        BigUint::new(new_mantissa + 10),
+                    );
+                }
+
+                // Both deltas are integers, which we can directly add to the mantissa
+                pow2.mul_pow2((original.exponent - 2) as usize);
+                let minus = pow2;
+                pow2.mul_assign(2);
+                (minus, pow2)
+            } else {
+                pow2.mul_pow2((original.exponent - 1) as usize);
+                (pow2, pow2)
+            }
+        } else {
+            // Rescale in-place by 10 for subsequent comparison among mantissas. In case of the min mantissa,
+            // we need to scale by 100 instead in order to make the lower bound mantissa integer.
+            debug_assert!(self.exponent == original.exponent);
+
+            if is_min_mantissa {
+                self.mantissa.mul_assign(100);
+                self.exponent -= 2;
+            } else {
+                self.mantissa.mul_assign(10);
+                self.exponent -= 1;
+            }
+
+            let mut pow5 = BigUint::new(1);
+            pow5.mul_pow5(-self.exponent as usize);
+            if is_min_mantissa {
+                let mut plus = pow5;
+                plus.mul_assign(2);
+                (pow5, plus)
+            } else {
+                (pow5, pow5)
+            }
+        };
+        (self.mantissa.sub(&minus), self.mantissa.add(&plus))
+    }
+
+    /// Returns the range of floats that will round to this value, together with the possibly scaled mantissa.
+    /// The returned mantissas all have the same scale (the exponent of this value) and are rounded to `u64`s.
+    /// This is possible because the greatest possible number of significant digits for `f64` values
+    /// is less than 19 digits that fit into `u64`.
+    const fn scale_and_get_range(&mut self, original: &DecomposedFloat) -> (u64, u64, u64) {
+        let (mut lo, mut hi) = self.range_mantissas(original);
+        // `LIMB_DECIMAL_DIGITS` is always an overkill for the number of significant digits we need to retain,
+        // so start with it. This will make mantissa fit into `u64`, making its handling simpler.
+        let exp_shift = self.round(LIMB_DECIMAL_DIGITS);
+        let lo_rounding = lo.shr10_assign(exp_shift, RoundingMode::Floor);
+        let hi_rounding = hi.shr10_assign(exp_shift, RoundingMode::Ceil);
+        let mantissa = self.mantissa.as_u64();
+
+        let mut lo = lo.as_u64();
+        if matches!(lo_rounding, RoundingOutcome::Exact) && original.mantissa % 2 == 0 {
+            // The low boundary is exact and should be included per IEEE 754. Offset by 1 to arrive
+            // at the exclusive boundary.
+            lo -= 1;
+        }
+
+        // `hi` can overflow `u64`. In this case, we can use `u64::MAX` since `round(value, digits) < hi`
+        // would trivially hold for all LHS values.
+        let (mut hi, hi_overflow) = hi.saturate_as_u64();
+        if !hi_overflow
+            && matches!(hi_rounding, RoundingOutcome::Exact)
+            && original.mantissa % 2 == 0
+        {
+            hi += 1; // Exclude the exact upper bound
+        }
+        (lo, mantissa, hi)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
+    const fn format_exponential_shortest<const CAP: usize>(
+        mut self,
+        mut args: CompileArgs<CAP>,
+        original: &crate::float::DecomposedFloat,
+    ) -> CompileArgs<CAP> {
+        if self.is_negative {
+            args = args.write_char('-');
+        }
+
+        let (mantissa, exp_shift) = if original.mantissa == 0 {
+            // Zeros cannot use general range logic, but it's not necessary anyway.
+            (0, 0)
+        } else {
+            let (lo, mantissa, hi) = self.scale_and_get_range(original);
+            let mut exp_shift = digit_count(hi) - 1;
+            let mut mantissa = Self::shorten_mantissa(mantissa, lo, hi);
+            debug_assert!(mantissa > 0);
+
+            // Trim trailing zeros
+            while mantissa % 10 == 0 {
+                mantissa /= 10;
+                exp_shift += 1;
+            }
+            (mantissa, exp_shift)
+        };
+        let start_pos = args.len;
+        if mantissa >= 10 {
+            args = args.write_char('.');
+        }
+        args = args.write_u128_generic(mantissa as u128, None);
+        if mantissa >= 10 {
+            // Put '.' into the correct place.
+            args.buffer.swap(start_pos, start_pos + 1);
+        }
+
+        args = args.write_char('e');
+        let exponent = self.exponent as i32 + exp_shift as i32;
+        args.write_i128(exponent as i128)
+    }
+
+    /// Technically, we don't need `mantissa` at all; we just need to find the maximum integer `k >= 0`
+    /// for which there exists integer `m: lo < m * 10**k < hi`. However, most of impls (Rust included)
+    /// prefer representations closer to the real value (`m * 10**k ≈ mantissa`).
+    const fn shorten_mantissa(mantissa: u64, mut lo: u64, mut hi: u64) -> u64 {
+        /// Round to nearest, ties to even for a small value.
+        const fn round(value: u64, modulo: u64) -> u64 {
+            let (output, remainder) = (value / modulo, value % modulo);
+            output + (remainder >= modulo / 2) as u64
+        }
+
+        debug_assert!(lo < mantissa && mantissa < hi);
+
+        let mut hi_is_exact = true;
+        let mut trimmed_digits = 0;
+        loop {
+            let next_lo = lo / 10;
+            hi_is_exact = hi_is_exact && hi % 10 == 0; // Updated before `hi` is updated!
+            let next_hi = hi / 10;
+
+            if next_lo == next_hi || (next_lo + 1 == next_hi && hi_is_exact) {
+                let mut rounded = if trimmed_digits == 0 {
+                    return mantissa;
+                } else {
+                    round(mantissa, POW10[trimmed_digits])
+                };
+                if rounded == lo {
+                    rounded += 1;
+                }
+                return rounded;
+            }
+
+            (lo, hi) = (next_lo, next_hi);
+            trimmed_digits += 1;
+        }
+        // Because `lo + 1 < hi`, the full digit representation of `(lo + hi)/2` always fits.
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::cast_sign_loss)] // doesn't happen
+pub(super) fn check_range(value: &DecomposedFloat) -> Result<(), TestCaseError> {
+    let mut prev = *value;
+    if prev.mantissa == 1 << 52 {
+        prev.mantissa = (1 << 53) - 1;
+        prev.exponent -= 1;
+    } else {
+        prev.mantissa -= 1;
+    }
+    let mut prev_base10 = prev.to_base10();
+
+    let mut next = *value;
+    next.mantissa += 1;
+    let mut next_base10 = next.to_base10();
+
+    let mut base10 = value.to_base10();
+    let (mut lo2, mut hi2) = base10.range_mantissas(value);
+    lo2.mul_assign(2);
+    hi2.mul_assign(2);
+
+    // Normalize `prev_base10` / `next_base10` to use the same exponent as `base10`.
+    prop_assert!(prev_base10.exponent >= base10.exponent);
+    let exp_diff = prev_base10.exponent - base10.exponent;
+    if exp_diff > 0 {
+        prev_base10.mantissa.mul_assign(POW10[exp_diff as usize]);
+    }
+
+    prop_assert!(next_base10.exponent >= base10.exponent);
+    let exp_diff = next_base10.exponent - base10.exponent;
+    if exp_diff > 0 {
+        next_base10.mantissa.mul_assign(POW10[exp_diff as usize]);
+    }
+
+    prop_assert_eq!(prev_base10.mantissa.add(&base10.mantissa), lo2);
+    prop_assert_eq!(next_base10.mantissa.add(&base10.mantissa), hi2);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::float::tests::subnormal;
+
+    #[test]
+    fn decomposing_f64() {
+        let value = DecomposedFloat::new(0.0);
+        assert!(!value.is_negative);
+        assert_eq!(value.mantissa, 0);
+        assert_eq!(value.exponent, 0);
+
+        let value = DecomposedFloat::new(1.0);
+        assert!(!value.is_negative);
+        assert_eq!(value.mantissa, 1 << 52);
+        assert_eq!(value.exponent, -52);
+        let reduced = value.reduced();
+        assert_eq!(reduced.mantissa, 1);
+        assert_eq!(reduced.exponent, 0);
+
+        let value = DecomposedFloat::new(1.5).reduced();
+        assert!(!value.is_negative);
+        assert_eq!(value.mantissa, 3);
+        assert_eq!(value.exponent, -1);
+
+        let value = DecomposedFloat::new(128.0).reduced();
+        assert!(!value.is_negative);
+        assert_eq!(value.mantissa, 1);
+        assert_eq!(value.exponent, 7);
+
+        let value = DecomposedFloat::new(0.12345).reduced();
+        assert!(!value.is_negative);
+        assert_eq!(value.mantissa, 2_223_877_495_995_551);
+        assert_eq!(value.exponent, -54);
+    }
+
+    #[test]
+    fn converting_base10_float() {
+        let value = DecomposedFloat::new(1.234_567_89);
+        let base10 = value.to_base10();
+        assert_eq_str(
+            &base10.mantissa,
+            "12345678899999998900938180668163113296031951904296875",
+        );
+
+        {
+            let mut shifted = base10.mantissa;
+            shifted.shr10_assign(5, RoundingMode::Round);
+            assert_eq_str(&shifted, "123456788999999989009381806681631132960319519043");
+        }
+        {
+            let mut shifted = base10.mantissa;
+            shifted.shr10_assign(8, RoundingMode::Round);
+            assert_eq_str(&shifted, "123456788999999989009381806681631132960319519");
+        }
+        {
+            let mut shifted = base10.mantissa;
+            shifted.shr10_assign(23, RoundingMode::Round);
+            assert_eq_str(&shifted, "123456788999999989009381806682");
+        }
+        {
+            let mut shifted = base10.mantissa;
+            shifted.shr10_assign(2 * LIMB_DECIMAL_DIGITS, RoundingMode::Round);
+            assert_eq_str(&shifted, "123456789000000");
+        }
+    }
+
+    fn assert_eq_str(lhs: &BigUint, rhs: &str) {
+        assert_eq!(*lhs, BigUint::parse(rhs));
+        let buffer = lhs.format(CompileArgs::<128>::new());
+        assert_eq!(buffer.as_str(), rhs);
+    }
+
+    fn shortest_mantissa(value: f64) -> u64 {
+        let value = DecomposedFloat::new(value);
+        let mut value_base10 = value.to_base10();
+        let (lo, mantissa, hi) = value_base10.scale_and_get_range(&value);
+        Base10Float::shorten_mantissa(mantissa, lo, hi)
+    }
+
+    #[test]
+    fn shortest_number_for_smallest_subnormals() {
+        let value = subnormal(1);
+        assert_eq!(format!("{value:e}"), "5e-324");
+        assert_eq!(shortest_mantissa(value), 5);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(2);
+        assert_eq!(format!("{value:e}"), "1e-323");
+        assert_eq!(shortest_mantissa(value), 1);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(3);
+        assert_eq!(format!("{value:e}"), "1.5e-323");
+        assert_eq!(shortest_mantissa(value), 15);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(4);
+        assert_eq!(format!("{value:e}"), "2e-323");
+        assert_eq!(shortest_mantissa(value), 2);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(10);
+        assert_eq!(format!("{value:e}"), "5e-323");
+        assert_eq!(shortest_mantissa(value), 5);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(100);
+        assert_eq!(format!("{value:e}"), "4.94e-322");
+        assert_eq!(shortest_mantissa(value), 494);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(12345);
+        assert_eq!(format!("{value:e}"), "6.099e-320");
+        assert_eq!(shortest_mantissa(value), 6099);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+
+        let value = subnormal(123_456_789);
+        assert_eq!(format!("{value:e}"), "6.0995758e-316");
+        assert_eq!(shortest_mantissa(value), 60_995_758);
+        check_range(&DecomposedFloat::new(value)).unwrap();
+    }
+
+    #[test]
+    fn shortest_number_for_normals() {
+        assert_eq!(shortest_mantissa(1.0), 1);
+        check_range(&DecomposedFloat::new(1.0)).unwrap();
+
+        assert_eq!(
+            shortest_mantissa(1.000_000_000_000_001),
+            1_000_000_000_000_001
+        );
+        check_range(&DecomposedFloat::new(1.000_000_000_000_001)).unwrap();
+
+        assert_eq!(
+            shortest_mantissa(1.000_000_000_000_000_4),
+            10_000_000_000_000_004
+        );
+        check_range(&DecomposedFloat::new(1.000_000_000_000_000_4)).unwrap();
+
+        assert_eq!(shortest_mantissa(1.234_567e-9), 1_234_567);
+        check_range(&DecomposedFloat::new(1.234_567e-9)).unwrap();
+
+        assert_eq!(shortest_mantissa(1e15), 1);
+        check_range(&DecomposedFloat::new(1e15)).unwrap();
+
+        assert_eq!(shortest_mantissa(1e16), 1);
+        check_range(&DecomposedFloat::new(1e16)).unwrap();
+
+        assert_eq!(shortest_mantissa(1.234_5e300), 12_345);
+        check_range(&DecomposedFloat::new(1.234_5e300)).unwrap();
+    }
+}

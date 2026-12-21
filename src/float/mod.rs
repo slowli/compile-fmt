@@ -1,0 +1,111 @@
+//! Compile-time floating point number formatting.
+
+use self::decoding::DecomposedFloat;
+use crate::CompileArgs;
+use core::num::FpCategory;
+
+mod biguint;
+mod decoding;
+#[cfg(test)]
+mod prop_tests;
+#[cfg(test)]
+mod tests;
+
+// FIXME: can scale numbers by 10**q for efficiency gain. Need to efficiently compute `m * 5**a / 2**b`
+//   and `m * 2**a / 5**b`. Further, we only need `u128` precision (Ryu paper). As-is, the approach is ~10-50x slower than `std` for `{:e}` formatting,
+//   but is up to 5x (!) faster for ridiculous precisions like `{:.100e}`.
+
+const fn max(x: usize, y: usize) -> usize {
+    if x > y { x } else { y }
+}
+
+/// Returns the number of decimal digits in `x`.
+const fn digit_count(x: u64) -> usize {
+    match x {
+        0..=9 => 1,
+        10..=99 => 2,
+        100..=999 => 3,
+        1_000..=9_999 => 4,
+        10_000..=99_999 => 5,
+        100_000..=999_999 => 6,
+        1_000_000..=9_999_999 => 7,
+        10_000_000..=99_999_999 => 8,
+        100_000_000..=999_999_999 => 9,
+        1_000_000_000..=9_999_999_999 => 10,
+        10_000_000_000..=99_999_999_999 => 11,
+        100_000_000_000..=999_999_999_999 => 12,
+        1_000_000_000_000..=9_999_999_999_999 => 13,
+        10_000_000_000_000..=99_999_999_999_999 => 14,
+        100_000_000_000_000..=999_999_999_999_999 => 15,
+        1_000_000_000_000_000..=9_999_999_999_999_999 => 16,
+        10_000_000_000_000_000..=99_999_999_999_999_999 => 17,
+        100_000_000_000_000_000..=999_999_999_999_999_999 => 18,
+        1_000_000_000_000_000_000..=9_999_999_999_999_999_999 => 19,
+        _ => 20,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FloatFormat {
+    // FIXME: exponential / debug format; +- sign; lower/upper 'e'
+    pub(crate) precision: Option<usize>,
+}
+
+impl FloatFormat {
+    const MAX_SHORTEST_PRECISION: usize = 17;
+    const MAX_EXP_LEN: usize = 5; // "e-308".len()
+
+    pub(crate) const DEFAULT: Self = Self { precision: None };
+
+    pub(crate) const fn value_len(&self, value: f64) -> usize {
+        let cat = value.classify();
+        match cat {
+            FpCategory::Infinite if value.is_sign_negative() => 4, // "-Inf"
+            FpCategory::Infinite | FpCategory::Nan => 3,           // "Inf" / "NaN"
+            FpCategory::Zero | FpCategory::Normal | FpCategory::Subnormal => {
+                let sign_len = value.is_sign_negative() as usize;
+                let mantissa_len = match self.precision {
+                    None => match cat {
+                        FpCategory::Zero => 1,                 // "0"
+                        _ => 2 + Self::MAX_SHORTEST_PRECISION, // "Good enough" estimate for most cases
+                    },
+                    Some(0) => 1,
+                    // The digit before the decimal dot + dot = 2 additional bytes
+                    Some(precision) => 2 + precision,
+                };
+                sign_len + mantissa_len + Self::MAX_EXP_LEN
+            }
+        }
+    }
+}
+
+/// Rounding mode used in [`BigUint::shr10_assign()`].
+#[derive(Debug, Clone, Copy)]
+enum RoundingMode {
+    /// Round towards zero.
+    Floor,
+    /// Round towards infinity.
+    Ceil,
+    /// Round to nearest, ties to even.
+    Round,
+}
+
+/// Outcome of the rounding operation in [`BigUint::shr10_assign()`].
+#[derive(Debug, Clone, Copy)]
+enum RoundingOutcome {
+    /// No rounding took place, i.e. no information about the number was lost.
+    Exact,
+    /// Rounding did take place.
+    Rounded,
+}
+
+impl<const CAP: usize> CompileArgs<CAP> {
+    pub(crate) const fn write_f64(self, value: f64, format: FloatFormat) -> Self {
+        let dec = DecomposedFloat::new(value);
+        if let Some(precision) = format.precision {
+            dec.format_exponential(self, precision)
+        } else {
+            dec.format_exponential_shortest(self)
+        }
+    }
+}

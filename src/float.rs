@@ -12,7 +12,8 @@ const LIMB_DECIMAL_DIGITS: usize = 19;
 const LIMB_BASE: u64 = 10_u64.pow(LIMB_DECIMAL_DIGITS as u32);
 
 // FIXME: can scale numbers by 10**q for efficiency gain. Need to efficiently compute `m * 5**a / 2**b`
-//   and `m * 2**a / 5**b`.
+//   and `m * 2**a / 5**b`. Further, we only need `u128` precision (Ryu paper). As-is, the approach is ~10-50x slower than `std` for `{:e}` formatting,
+//   but is up to 5x (!) faster for ridiculous precisions like `{:.100e}`.
 
 /// Number of [`BigUint`] limbs sufficient for lossless multiplication.
 ///

@@ -12,7 +12,12 @@ description = "Compile-time formatting and derived functionality (e.g., panics /
 repository = "https://github.com/slowli/compile-fmt"
 
 [dev-dependencies]
+criterion = "0.8.2"
 doc-comment = "0.3.3"
 proptest = "1.12.0"
 rand = "0.10"
 version-sync = "0.9"
+
+[[bench]]
+name = "float"
+harness = false

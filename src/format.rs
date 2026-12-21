@@ -1,9 +1,9 @@
 //! `Fmt` and related types.
 
 use crate::argument::Ascii;
-use core::fmt::Alignment;
-
+use crate::float::FloatFormat;
 use crate::utils::{assert_is_ascii, count_chars};
+use core::fmt::Alignment;
 
 /// Length of a string measured in bytes and chars.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -312,6 +312,11 @@ macro_rules! impl_max_width_for_int {
 }
 
 impl_max_width_for_int!(i8, i16, i32, i64, i128, isize);
+
+impl FormatArgument for f64 {
+    type Details = FloatFormat;
+    const MAX_BYTES_PER_CHAR: usize = 1;
+}
 
 impl MaxLength for char {
     const MAX_LENGTH: StrLength = StrLength { bytes: 4, chars: 1 };

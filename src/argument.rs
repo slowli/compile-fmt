@@ -4,6 +4,7 @@ use core::fmt;
 
 use crate::{
     CompileArgs,
+    float::FloatFormat,
     format::{Fmt, FormatArgument, Pad, StrFormat, StrLength},
     utils::{ClippedStr, assert_is_ascii, count_chars},
 };
@@ -14,6 +15,7 @@ enum ArgumentInner<'a> {
     Char(char),
     Int(i128),
     UnsignedInt(u128),
+    Float(f64, FloatFormat),
 }
 
 impl ArgumentInner<'_> {
@@ -33,6 +35,7 @@ impl ArgumentInner<'_> {
                 StrLength::both(bytes)
             }
             Self::UnsignedInt(value) => StrLength::both(log10_ceil(*value)),
+            Self::Float(value, fmt) => StrLength::both(fmt.value_len(*value)),
         }
     }
 }
@@ -46,7 +49,8 @@ pub struct Argument<'a> {
 }
 
 impl Argument<'_> {
-    /// Returns the formatted length of the argument in bytes.
+    /// Returns the formatted length of the argument in bytes. The length is usually exact, but may be
+    /// an upper-bound estimate if the exact length is difficult to compute (e.g., for floats).
     pub const fn formatted_len(&self) -> usize {
         let non_padded_len = self.inner.formatted_len();
         if let Some(pad) = &self.pad {
@@ -137,6 +141,7 @@ impl<const CAP: usize> CompileArgs<CAP> {
             ArgumentInner::Char(c) => self.write_char(c),
             ArgumentInner::Int(value) => self.write_i128(value),
             ArgumentInner::UnsignedInt(value) => self.write_u128(value),
+            ArgumentInner::Float(value, fmt) => self.write_f64(value, fmt),
         };
         if let Some((pad_after, using)) = pad_after {
             let mut count = 0;
@@ -335,6 +340,20 @@ impl_argument_wrapper_for_uint!(u16);
 impl_argument_wrapper_for_uint!(u32);
 impl_argument_wrapper_for_uint!(u64);
 impl_argument_wrapper_for_uint!(usize);
+
+impl ArgumentWrapper<f64> {
+    /// Performs the conversion.
+    pub const fn into_argument(self) -> Argument<'static> {
+        let (pad, fmt) = match self.fmt {
+            Some(Fmt { pad, details, .. }) => (pad, details),
+            None => (None, FloatFormat::DEFAULT),
+        };
+        Argument {
+            inner: ArgumentInner::Float(self.value, fmt),
+            pad,
+        }
+    }
+}
 
 impl ArgumentWrapper<char> {
     /// Performs the conversion.

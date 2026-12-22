@@ -57,6 +57,15 @@ impl FloatFormat {
 
     pub(crate) const DEFAULT: Self = Self { precision: None };
 
+    pub(crate) const fn capacity(&self) -> usize {
+        let mantissa_capacity = match self.precision {
+            None => 2 + Self::MAX_SHORTEST_PRECISION,
+            Some(0) => 1,
+            Some(precision) => 2 + precision,
+        };
+        1 + mantissa_capacity + Self::MAX_EXP_LEN
+    }
+
     pub(crate) const fn value_len(&self, value: f64) -> usize {
         let cat = value.classify();
         match cat {
@@ -101,6 +110,22 @@ enum RoundingOutcome {
 
 impl<const CAP: usize> CompileArgs<CAP> {
     pub(crate) const fn write_f64(self, value: f64, format: FloatFormat) -> Self {
+        match value.classify() {
+            FpCategory::Infinite => {
+                return self.write_str_bytes(if value.is_sign_negative() {
+                    b"-inf"
+                } else {
+                    b"inf"
+                });
+            }
+            FpCategory::Nan => {
+                return self.write_str_bytes(b"NaN");
+            }
+            FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
+                // proceed with formatting
+            }
+        }
+
         let dec = DecomposedFloat::new(value);
         if let Some(precision) = format.precision {
             dec.format_exponential(self, precision)

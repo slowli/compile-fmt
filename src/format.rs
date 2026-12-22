@@ -150,6 +150,22 @@ where
     }
 }
 
+impl Fmt<f64> {
+    const fn fp(fmt: FloatFormat) -> Self {
+        Self {
+            capacity: StrLength::both(fmt.capacity()),
+            details: fmt,
+            pad: None,
+        }
+    }
+}
+
+/// Creates the exponential format with precision (`{:e}`) for `f64` numbers.
+/// If `precision` is `Some(_)`, the format is equivalent to (`{:.precision$e}`).
+pub const fn exp(precision: Option<usize>) -> Fmt<f64> {
+    Fmt::fp(FloatFormat { precision })
+}
+
 /// Creates a format that will clip the value to the specified max **char** width (not byte width!).
 /// If clipped, the end of the string will be replaced with the specified replacer, which can be empty.
 ///
@@ -329,9 +345,9 @@ impl FormatArgument for char {
 
 #[cfg(test)]
 mod tests {
-    use std::string::ToString;
-
     use super::*;
+    use crate::compile_args;
+    use std::string::ToString;
 
     #[test]
     fn max_length_bound_is_correct() {
@@ -378,5 +394,24 @@ mod tests {
         assert_eq!(format.capacity.chars, 5);
         assert_eq!(format.capacity.bytes, 16 + "…".len());
         assert_eq!(format.capacity(), 23); // 20 (5 chars * 4 bytes) + 3 padding chars * 4 bytes each
+    }
+
+    #[test]
+    fn formatting_f64s() {
+        const EXP: &str = compile_args!(
+            1.234_567_89, " and ", -1.0 / 3.0 => exp(None), " and ", f64::MAX => exp(Some(10))
+        )
+        .as_str();
+
+        assert_eq!(
+            EXP,
+            "1.23456789e0 and -3.333333333333333e-1 and 1.7976931349e308"
+        );
+    }
+
+    #[test]
+    fn formatting_special_f64s() {
+        const SPECIAL: &str = compile_args!(f64::NAN, " and ", -1.0 / 0.0).as_str();
+        assert_eq!(SPECIAL, "NaN and -inf");
     }
 }

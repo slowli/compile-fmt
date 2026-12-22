@@ -246,3 +246,10 @@ fn shortest_exp_format_for_smallest_mantissa() {
         value_bits += 1 << 52; // increases exponent by 1
     }
 }
+
+#[test]
+fn special_cases_are_formatted_like_in_std() {
+    assert_eq!(format!("{:e}", f64::NAN), "NaN");
+    assert_eq!(format!("{:e}", f64::INFINITY), "inf");
+    assert_eq!(format!("{:e}", f64::NEG_INFINITY), "-inf");
+}

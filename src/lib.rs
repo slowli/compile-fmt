@@ -74,6 +74,25 @@
 //! }
 //!```
 //!
+//! ## Usage with floating-point values
+//!
+//! The library supports compile-time formatting of `f64` values in the exponential format
+//! (`{:e}` / `{:.precision$e}`).
+//!
+//! ```
+//! use compile_fmt::{compile_args, exp};
+//!
+//! const VAL: &str = compile_args!(
+//!     f64::MIN_POSITIVE, " to ",
+//!     f64::MAX => exp(Some(5))
+//! ).as_str();
+//! assert_eq!(VAL, "2.2250738585072014e-308 to 1.79769e308");
+//!
+//! // Infinities and NaNs are correctly handled
+//! const SPECIAL: &str = compile_args!(f64::INFINITY, " and ", f64::NAN).as_str();
+//! assert_eq!(SPECIAL, "inf and NaN");
+//! ```
+//!
 //! ## Printing dynamically-sized messages
 //!
 //! `compile_args!` allows specifying capacity of the produced message. This is particularly useful
@@ -143,7 +162,7 @@ mod utils;
 pub use crate::argument::{Argument, ArgumentWrapper};
 pub use crate::{
     argument::Ascii,
-    format::{Fmt, FormatArgument, MaxLength, StrLength, clip, clip_ascii, fmt},
+    format::{Fmt, FormatArgument, MaxLength, StrLength, clip, clip_ascii, exp, fmt},
 };
 use crate::{format::StrFormat, utils::ClippedStr};
 

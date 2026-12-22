@@ -21,7 +21,7 @@
 //!
 //! # Limitations
 //!
-//! - Only a few types from the standard library can be formatted: integers, `char`s and `str`ings.
+//! - Only a few types from the standard library can be formatted: integers, `f64`, `char`s and `str`ings.
 //! - Formatting specifiers do not support hex encoding, debug formatting etc.
 //! - Padding logic assumes that any Unicode char has identical displayed width, which isn't really
 //!   true (e.g., there are chars that have zero width and instead combine with the previous char).
@@ -76,17 +76,21 @@
 //!
 //! ## Usage with floating-point values
 //!
-//! The library supports compile-time formatting of `f64` values in the exponential format
-//! (`{:e}` / `{:.precision$e}`).
+//! The library supports compile-time formatting of `f64` values in the debug format (`{:?}`; used by default),
+//! or the exponential format (`{:e}` / `{:.precision$e}`) via [`exp()`] specifier. The debug format uses a common representation
+//! (e.g., `0.00123` or `-123.0`) for values with magnitude `[1e-4, 1e16)`, and falls back to the exponential
+//! format for other values, same as `{:?}`.
+//!
+//! Other formats, in particular `{}`, are intentionally unsupported because they may lead to huge capacity overheads.
 //!
 //! ```
 //! use compile_fmt::{compile_args, exp};
 //!
 //! const VAL: &str = compile_args!(
-//!     f64::MIN_POSITIVE, " to ",
+//!     f64::MIN_POSITIVE, " to ", 1.0, " to ",
 //!     f64::MAX => exp(Some(5))
 //! ).as_str();
-//! assert_eq!(VAL, "2.2250738585072014e-308 to 1.79769e308");
+//! assert_eq!(VAL, "2.2250738585072014e-308 to 1.0 to 1.79769e308");
 //!
 //! // Infinities and NaNs are correctly handled
 //! const SPECIAL: &str = compile_args!(f64::INFINITY, " and ", f64::NAN).as_str();

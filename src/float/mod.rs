@@ -137,30 +137,29 @@ enum RoundingOutcome {
 }
 
 impl CompileArgsMut<'_> {
-    pub(crate) const fn write_f64(&mut self, value: f64, format: FloatFormat) {
-        match value.classify() {
-            FpCategory::Infinite => {
-                self.write_str_bytes(if value.is_sign_negative() {
-                    b"-inf"
-                } else {
-                    b"inf"
-                });
-                return;
-            }
-            FpCategory::Nan => {
-                self.write_str_bytes(b"NaN");
-                return;
-            }
-            FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
-                // proceed with formatting
-            }
+    pub(crate) const fn write_f32(&mut self, value: f32, format: FloatFormat) {
+        if let Some(special) = Self::special_repr(value.classify(), value.is_sign_negative()) {
+            self.write_str_bytes(special.as_bytes());
+            return;
         }
+        DecomposedFloat::from_f32(value).format(self, format)
+    }
 
-        let dec = DecomposedFloat::new(value);
-        match format.inner {
-            FloatFormatInner::Debug => dec.format_debug(self),
-            FloatFormatInner::Exp(None) => dec.format_exponential_shortest(self),
-            FloatFormatInner::Exp(Some(precision)) => dec.format_exponential(self, precision),
+    const fn special_repr(cls: FpCategory, is_negative: bool) -> Option<&'static str> {
+        match cls {
+            FpCategory::Infinite => Some(if is_negative { "-inf" } else { "inf" }),
+            FpCategory::Nan => Some("NaN"),
+            FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
+                None // proceed with formatting
+            }
         }
+    }
+
+    pub(crate) const fn write_f64(&mut self, value: f64, format: FloatFormat) {
+        if let Some(special) = Self::special_repr(value.classify(), value.is_sign_negative()) {
+            self.write_str_bytes(special.as_bytes());
+            return;
+        }
+        DecomposedFloat::from_f64(value).format(self, format)
     }
 }

@@ -163,20 +163,15 @@ where
     }
 }
 
-impl Fmt<f64> {
-    const fn fp(fmt: FloatFormat) -> Self {
-        Self {
-            capacity: StrLength::both(fmt.capacity()),
-            details: fmt,
-            pad: None,
-        }
-    }
-}
-
 /// Creates the exponential format with precision (`{:e}`) for `f64` numbers.
 /// If `precision` is `Some(_)`, the format is equivalent to (`{:.precision$e}`).
 pub const fn exp(precision: Option<usize>) -> Fmt<f64> {
-    Fmt::fp(FloatFormat::exp(precision))
+    let fmt = FloatFormat::exp(precision);
+    Fmt {
+        capacity: StrLength::both(fmt.capacity()),
+        details: fmt,
+        pad: None,
+    }
 }
 
 /// Creates a format that will clip the value to the specified max **char** width (not byte width!).

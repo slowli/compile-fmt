@@ -53,7 +53,7 @@ proptest! {
 
     #[test]
     fn estimated_len_is_somewhat_accurate(value: f64, precision in option::of(0_usize..=100)) {
-        let fmt = FloatFormat { precision };
+        let fmt = FloatFormat::exp(precision);
         let estimated_len = fmt.value_len(value);
         let args = CompileArgs::<128>::new().write_f64(value, fmt);
         let real_len = args.as_str().len();
@@ -70,6 +70,7 @@ proptest! {
         );
     }
 
+    #[allow(clippy::float_cmp)] // The entire point of the test
     #[test]
     fn debug_format(value: f64) {
         let expected = format!("{value:?}");

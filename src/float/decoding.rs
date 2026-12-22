@@ -401,6 +401,8 @@ impl Base10Float {
         /// Round to nearest, ties to even for a small value.
         const fn round(value: u64, modulo: u64) -> u64 {
             let (output, remainder) = (value / modulo, value % modulo);
+            // FIXME: this doesn't always return the value closest to `mantissa` if it was rounded
+            //   while fitting into `u64`!
             output + (remainder >= modulo / 2) as u64
         }
 

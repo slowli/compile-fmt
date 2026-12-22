@@ -163,7 +163,7 @@ impl Fmt<f64> {
 /// Creates the exponential format with precision (`{:e}`) for `f64` numbers.
 /// If `precision` is `Some(_)`, the format is equivalent to (`{:.precision$e}`).
 pub const fn exp(precision: Option<usize>) -> Fmt<f64> {
-    Fmt::fp(FloatFormat { precision })
+    Fmt::fp(FloatFormat::exp(precision))
 }
 
 /// Creates a format that will clip the value to the specified max **char** width (not byte width!).
@@ -405,7 +405,7 @@ mod tests {
 
         assert_eq!(
             EXP,
-            "1.23456789e0 and -3.333333333333333e-1 and 1.7976931349e308"
+            "1.23456789 and -3.333333333333333e-1 and 1.7976931349e308"
         );
     }
 

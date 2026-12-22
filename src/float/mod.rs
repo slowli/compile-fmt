@@ -46,22 +46,43 @@ const fn digit_count(x: u64) -> usize {
 }
 
 #[derive(Debug, Clone, Copy)]
+enum FloatFormatInner {
+    /// Exponential format (`{:e}`) with optional precision.
+    Exp(Option<usize>),
+    /// Debug format (`{:?}`).
+    Debug,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct FloatFormat {
-    // FIXME: exponential / debug format; +- sign; lower/upper 'e'
-    pub(crate) precision: Option<usize>,
+    inner: FloatFormatInner,
 }
 
 impl FloatFormat {
     const MAX_SHORTEST_PRECISION: usize = 17;
     const MAX_EXP_LEN: usize = 5; // "e-308".len()
 
-    pub(crate) const DEFAULT: Self = Self { precision: None };
+    pub(crate) const DEFAULT: Self = Self {
+        inner: FloatFormatInner::Debug,
+    };
+
+    pub(crate) const fn exp(precision: Option<usize>) -> Self {
+        Self {
+            inner: FloatFormatInner::Exp(precision),
+        }
+    }
 
     pub(crate) const fn capacity(&self) -> usize {
-        let mantissa_capacity = match self.precision {
-            None => 2 + Self::MAX_SHORTEST_PRECISION,
-            Some(0) => 1,
-            Some(precision) => 2 + precision,
+        let mantissa_capacity = match self.inner {
+            // The longest case for the common format for the debug representation are not longer
+            // than the exponential format. Indeed, the worst case is an 18-digit mantissa with `e-4`,
+            // which leads to a `0.000<18 digits>` form (total 23 chars / bytes), while the exponential
+            // format has up to 24 chars / bytes per calculations below.
+            FloatFormatInner::Debug | FloatFormatInner::Exp(None) => {
+                2 + Self::MAX_SHORTEST_PRECISION
+            }
+            FloatFormatInner::Exp(Some(0)) => 1,
+            FloatFormatInner::Exp(Some(precision)) => 2 + precision,
         };
         1 + mantissa_capacity + Self::MAX_EXP_LEN
     }
@@ -73,14 +94,17 @@ impl FloatFormat {
             FpCategory::Infinite | FpCategory::Nan => 3,           // "Inf" / "NaN"
             FpCategory::Zero | FpCategory::Normal | FpCategory::Subnormal => {
                 let sign_len = value.is_sign_negative() as usize;
-                let mantissa_len = match self.precision {
-                    None => match cat {
+                let mantissa_len = match self.inner {
+                    FloatFormatInner::Debug if matches!(cat, FpCategory::Zero) => {
+                        return sign_len + 3; // sign + "0.0"
+                    }
+                    FloatFormatInner::Debug | FloatFormatInner::Exp(None) => match cat {
                         FpCategory::Zero => 1,                 // "0"
                         _ => 2 + Self::MAX_SHORTEST_PRECISION, // "Good enough" estimate for most cases
                     },
-                    Some(0) => 1,
+                    FloatFormatInner::Exp(Some(0)) => 1,
                     // The digit before the decimal dot + dot = 2 additional bytes
-                    Some(precision) => 2 + precision,
+                    FloatFormatInner::Exp(Some(precision)) => 2 + precision,
                 };
                 sign_len + mantissa_len + Self::MAX_EXP_LEN
             }
@@ -127,10 +151,10 @@ impl<const CAP: usize> CompileArgs<CAP> {
         }
 
         let dec = DecomposedFloat::new(value);
-        if let Some(precision) = format.precision {
-            dec.format_exponential(self, precision)
-        } else {
-            dec.format_exponential_shortest(self)
+        match format.inner {
+            FloatFormatInner::Debug => dec.format_debug(self),
+            FloatFormatInner::Exp(None) => dec.format_exponential_shortest(self),
+            FloatFormatInner::Exp(Some(precision)) => dec.format_exponential(self, precision),
         }
     }
 }

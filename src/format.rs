@@ -165,10 +165,10 @@ where
 
 /// Creates the exponential format with precision (`{:e}`) for `f64` numbers.
 /// If `precision` is `Some(_)`, the format is equivalent to (`{:.precision$e}`).
-pub const fn exp(precision: Option<usize>) -> Fmt<f64> {
+pub const fn exp<T: FloatingPoint>(precision: Option<usize>) -> Fmt<T> {
     let fmt = FloatFormat::exp(precision);
     Fmt {
-        capacity: StrLength::both(fmt.capacity()),
+        capacity: StrLength::both(fmt.capacity::<T>()),
         details: fmt,
         pad: None,
     }
@@ -337,6 +337,11 @@ macro_rules! impl_max_width_for_int {
 
 impl_max_width_for_int!(i8, i16, i32, i64, i128, isize);
 
+impl FormatArgument for f32 {
+    type Details = FloatFormat;
+    const MAX_BYTES_PER_CHAR: usize = 1;
+}
+
 impl FormatArgument for f64 {
     type Details = FloatFormat;
     const MAX_BYTES_PER_CHAR: usize = 1;
@@ -413,7 +418,7 @@ mod tests {
     #[test]
     fn formatting_f64s() {
         const EXP: &str = compile_args!(
-            1.234_567_89, " and ", -1.0 / 3.0 => exp(None), " and ", f64::MAX => exp(Some(10))
+            1.234_567_89_f32, " and ", -1.0_f64 / 3.0 => exp(None), " and ", f64::MAX => exp(Some(10))
         )
         .as_str();
 
@@ -425,7 +430,7 @@ mod tests {
 
     #[test]
     fn formatting_special_f64s() {
-        const SPECIAL: &str = compile_args!(f64::NAN, " and ", -1.0 / 0.0).as_str();
+        const SPECIAL: &str = compile_args!(f64::NAN, " and ", -1.0_f32 / 0.0).as_str();
         assert_eq!(SPECIAL, "NaN and -inf");
     }
 }

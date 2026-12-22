@@ -248,6 +248,33 @@ fn shortest_exp_format_for_smallest_mantissa() {
 }
 
 #[test]
+fn debug_format_basics() {
+    for value in [
+        1.0,
+        42.0,
+        -100.0,
+        1_234_567.0,
+        1e15,
+        0.0123,
+        0.0054,
+        9.9e-4,
+        -0.981,
+    ] {
+        let expected = format!("{value:?}");
+        assert!(!expected.contains('e'), "{expected}");
+        let args = DecomposedFloat::new(value).format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), expected);
+    }
+
+    for value in [9.9e-5, f64::MIN_POSITIVE, 1e16, f64::MAX] {
+        let expected = format!("{value:?}");
+        assert_eq!(expected, format!("{value:e}"));
+        let args = DecomposedFloat::new(value).format_debug(CompileArgs::<128>::new());
+        assert_eq!(args.as_str(), expected);
+    }
+}
+
+#[test]
 fn special_cases_are_formatted_like_in_std() {
     assert_eq!(format!("{:e}", f64::NAN), "NaN");
     assert_eq!(format!("{:e}", f64::INFINITY), "inf");

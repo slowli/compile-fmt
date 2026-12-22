@@ -279,6 +279,24 @@ impl<const CAP: usize> CompileArgs<CAP> {
         }
     }
 
+    const fn insert_byte(self, c: u8, at: usize) -> Self {
+        assert!(c.is_ascii());
+        assert!(at <= self.len);
+
+        let mut buffer = self.buffer;
+        let mut pos = self.len;
+        while pos > at {
+            buffer[pos] = buffer[pos - 1];
+            pos -= 1;
+        }
+        buffer[pos] = c;
+
+        Self {
+            buffer,
+            len: self.len + 1,
+        }
+    }
+
     /// Formats the provided sequence of [`Argument`]s.
     #[doc(hidden)] // implementation detail of crate macros
     pub const fn format(arguments: &[Argument]) -> Self {

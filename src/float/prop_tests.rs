@@ -69,4 +69,21 @@ proptest! {
             "estimated={estimated_len}, real={real_len}"
         );
     }
+
+    #[test]
+    fn debug_format(value: f64) {
+        let expected = format!("{value:?}");
+        let dec = DecomposedFloat::new(value);
+        let args = dec.format_debug(CompileArgs::<128>::new());
+        if expected.contains('e') {
+            check_repr(value, args.as_str())?;
+        } else {
+            let actual = args.as_str();
+            if actual != expected {
+                println!("Found common format divergence: {actual} / {expected}");
+                prop_assert_eq!(actual.len(), expected.len());
+                prop_assert_eq!(actual.parse::<f64>()?, value);
+            }
+        }
+    }
 }

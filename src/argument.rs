@@ -5,7 +5,7 @@ use core::fmt;
 use crate::{
     CompileArgs,
     float::FloatFormat,
-    format::{Fmt, FormatArgument, Pad, StrFormat, StrLength},
+    format::{ConstDefault, Fmt, FormatArgument, Pad, StrFormat, StrLength},
     utils::{ClippedStr, assert_is_ascii, count_chars},
 };
 

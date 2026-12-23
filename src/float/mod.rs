@@ -1,7 +1,7 @@
 //! Compile-time floating point number formatting.
 
 use self::decoding::DecomposedFloat;
-use crate::CompileArgs;
+use crate::{CompileArgs, format::ConstDefault};
 use core::num::FpCategory;
 
 mod biguint;
@@ -45,26 +45,29 @@ const fn digit_count(x: u64) -> usize {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 enum FloatFormatInner {
     /// Exponential format (`{:e}`) with optional precision.
     Exp(Option<usize>),
     /// Debug format (`{:?}`).
+    #[default]
     Debug,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct FloatFormat {
     inner: FloatFormatInner,
+}
+
+impl ConstDefault for FloatFormat {
+    const DEFAULT: Self = Self {
+        inner: FloatFormatInner::Debug,
+    };
 }
 
 impl FloatFormat {
     const MAX_SHORTEST_PRECISION: usize = 17;
     const MAX_EXP_LEN: usize = 5; // "e-308".len()
-
-    pub(crate) const DEFAULT: Self = Self {
-        inner: FloatFormatInner::Debug,
-    };
 
     pub(crate) const fn exp(precision: Option<usize>) -> Self {
         Self {

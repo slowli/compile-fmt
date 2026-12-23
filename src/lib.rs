@@ -134,6 +134,26 @@
 //! );
 //! ```
 //!
+//! An example for `f64`s:
+//!
+//! ```
+//! use compile_fmt::{CompileArgs, compile_args, fmt};
+//!
+//! const fn check(value: f64) -> CompileArgs<42> {
+//!     if value >= 0.0 {
+//!         compile_args!(capacity: 42, value => fmt::<f64>(), " is OK")
+//!     } else {
+//!         compile_args!(value => fmt::<f64>(), " must be positive")
+//!     }
+//! }
+//!
+//! const OK_MESSAGE: &str = check(1e5).as_str();
+//! const ERR_MESSAGE: &str = check(-f64::MIN_POSITIVE).as_str();
+//!
+//! assert_eq!(OK_MESSAGE, "100000.0 is OK");
+//! assert_eq!(ERR_MESSAGE, "-2.2250738585072014e-308 must be positive");
+//! ```
+//!
 //! See docs for macros and format specifiers for more examples.
 
 #![cfg_attr(not(test), no_std)]

@@ -138,14 +138,24 @@ pub struct Fmt<T: FormatArgument> {
     pub(crate) pad: Option<Pad>,
 }
 
+/// Constant `Default` specialization that works on stable Rust.
+pub trait ConstDefault: Default {
+    /// Returns the default value.
+    const DEFAULT: Self;
+}
+
+impl ConstDefault for () {
+    const DEFAULT: Self = ();
+}
+
 /// Creates a default format for a type that has known bounded formatting width.
 pub const fn fmt<T>() -> Fmt<T>
 where
-    T: FormatArgument<Details = ()> + MaxLength,
+    T: FormatArgument<Details: ConstDefault> + MaxLength,
 {
     Fmt {
         capacity: T::MAX_LENGTH,
-        details: (),
+        details: <T::Details>::DEFAULT,
         pad: None,
     }
 }
@@ -332,6 +342,11 @@ impl_max_width_for_int!(i8, i16, i32, i64, i128, isize);
 impl FormatArgument for f64 {
     type Details = FloatFormat;
     const MAX_BYTES_PER_CHAR: usize = 1;
+}
+
+// Assumes the default `{:?}` formatting for the type.
+impl MaxLength for f64 {
+    const MAX_LENGTH: StrLength = StrLength::both(FloatFormat::DEFAULT.capacity());
 }
 
 impl MaxLength for char {

@@ -1,9 +1,9 @@
 //! `Fmt` and related types.
 
 use crate::argument::Ascii;
-use core::fmt::Alignment;
-
+use crate::float::FloatFormat;
 use crate::utils::{assert_is_ascii, count_chars};
+use core::fmt::Alignment;
 
 /// Length of a string measured in bytes and chars.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,16 +138,42 @@ pub struct Fmt<T: FormatArgument> {
     pub(crate) pad: Option<Pad>,
 }
 
+/// Constant `Default` specialization that works on stable Rust.
+pub trait ConstDefault: Default {
+    /// Returns the default value.
+    const DEFAULT: Self;
+}
+
+impl ConstDefault for () {
+    const DEFAULT: Self = ();
+}
+
 /// Creates a default format for a type that has known bounded formatting width.
 pub const fn fmt<T>() -> Fmt<T>
 where
-    T: FormatArgument<Details = ()> + MaxLength,
+    T: FormatArgument<Details: ConstDefault> + MaxLength,
 {
     Fmt {
         capacity: T::MAX_LENGTH,
-        details: (),
+        details: <T::Details>::DEFAULT,
         pad: None,
     }
+}
+
+impl Fmt<f64> {
+    const fn fp(fmt: FloatFormat) -> Self {
+        Self {
+            capacity: StrLength::both(fmt.capacity()),
+            details: fmt,
+            pad: None,
+        }
+    }
+}
+
+/// Creates the exponential format with precision (`{:e}`) for `f64` numbers.
+/// If `precision` is `Some(_)`, the format is equivalent to (`{:.precision$e}`).
+pub const fn exp(precision: Option<usize>) -> Fmt<f64> {
+    Fmt::fp(FloatFormat::exp(precision))
 }
 
 /// Creates a format that will clip the value to the specified max **char** width (not byte width!).
@@ -313,6 +339,16 @@ macro_rules! impl_max_width_for_int {
 
 impl_max_width_for_int!(i8, i16, i32, i64, i128, isize);
 
+impl FormatArgument for f64 {
+    type Details = FloatFormat;
+    const MAX_BYTES_PER_CHAR: usize = 1;
+}
+
+// Assumes the default `{:?}` formatting for the type.
+impl MaxLength for f64 {
+    const MAX_LENGTH: StrLength = StrLength::both(FloatFormat::DEFAULT.capacity());
+}
+
 impl MaxLength for char {
     const MAX_LENGTH: StrLength = StrLength { bytes: 4, chars: 1 };
 }
@@ -324,9 +360,9 @@ impl FormatArgument for char {
 
 #[cfg(test)]
 mod tests {
-    use std::string::ToString;
-
     use super::*;
+    use crate::compile_args;
+    use std::string::ToString;
 
     #[test]
     fn max_length_bound_is_correct() {
@@ -373,5 +409,24 @@ mod tests {
         assert_eq!(format.capacity.chars, 5);
         assert_eq!(format.capacity.bytes, 16 + "…".len());
         assert_eq!(format.capacity(), 23); // 20 (5 chars * 4 bytes) + 3 padding chars * 4 bytes each
+    }
+
+    #[test]
+    fn formatting_f64s() {
+        const EXP: &str = compile_args!(
+            1.234_567_89, " and ", -1.0 / 3.0 => exp(None), " and ", f64::MAX => exp(Some(10))
+        )
+        .as_str();
+
+        assert_eq!(
+            EXP,
+            "1.23456789 and -3.333333333333333e-1 and 1.7976931349e308"
+        );
+    }
+
+    #[test]
+    fn formatting_special_f64s() {
+        const SPECIAL: &str = compile_args!(f64::NAN, " and ", -1.0 / 0.0).as_str();
+        assert_eq!(SPECIAL, "NaN and -inf");
     }
 }

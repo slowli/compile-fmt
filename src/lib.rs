@@ -74,6 +74,25 @@
 //! }
 //!```
 //!
+//! ## Usage with floating-point values
+//!
+//! The library supports compile-time formatting of `f64` values in the exponential format
+//! (`{:e}` / `{:.precision$e}`).
+//!
+//! ```
+//! use compile_fmt::{compile_args, exp};
+//!
+//! const VAL: &str = compile_args!(
+//!     f64::MIN_POSITIVE, " to ",
+//!     f64::MAX => exp(Some(5))
+//! ).as_str();
+//! assert_eq!(VAL, "2.2250738585072014e-308 to 1.79769e308");
+//!
+//! // Infinities and NaNs are correctly handled
+//! const SPECIAL: &str = compile_args!(f64::INFINITY, " and ", f64::NAN).as_str();
+//! assert_eq!(SPECIAL, "inf and NaN");
+//! ```
+//!
 //! ## Printing dynamically-sized messages
 //!
 //! `compile_args!` allows specifying capacity of the produced message. This is particularly useful
@@ -115,9 +134,29 @@
 //! );
 //! ```
 //!
+//! An example for `f64`s:
+//!
+//! ```
+//! use compile_fmt::{CompileArgs, compile_args, fmt};
+//!
+//! const fn check(value: f64) -> CompileArgs<42> {
+//!     if value >= 0.0 {
+//!         compile_args!(capacity: 42, value => fmt::<f64>(), " is OK")
+//!     } else {
+//!         compile_args!(value => fmt::<f64>(), " must be positive")
+//!     }
+//! }
+//!
+//! const OK_MESSAGE: &str = check(1e5).as_str();
+//! const ERR_MESSAGE: &str = check(-f64::MIN_POSITIVE).as_str();
+//!
+//! assert_eq!(OK_MESSAGE, "100000.0 is OK");
+//! assert_eq!(ERR_MESSAGE, "-2.2250738585072014e-308 must be positive");
+//! ```
+//!
 //! See docs for macros and format specifiers for more examples.
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 // Documentation settings.
 #![doc(html_root_url = "https://docs.rs/compile-fmt/0.2.0")]
 // Linter settings.
@@ -130,10 +169,9 @@
 )]
 
 use core::{fmt, slice, str};
-#[cfg(test)]
-extern crate std;
 
 mod argument;
+mod float;
 mod format;
 mod macros;
 #[cfg(test)]
@@ -144,7 +182,7 @@ mod utils;
 pub use crate::argument::{Argument, ArgumentWrapper};
 pub use crate::{
     argument::Ascii,
-    format::{Fmt, FormatArgument, MaxLength, StrLength, clip, clip_ascii, fmt},
+    format::{Fmt, FormatArgument, MaxLength, StrLength, clip, clip_ascii, exp, fmt},
 };
 use crate::{format::StrFormat, utils::ClippedStr};
 
@@ -258,6 +296,24 @@ impl<const CAP: usize> CompileArgs<CAP> {
         Self {
             buffer,
             len: new_len,
+        }
+    }
+
+    const fn insert_byte(self, c: u8, at: usize) -> Self {
+        assert!(c.is_ascii());
+        assert!(at <= self.len);
+
+        let mut buffer = self.buffer;
+        let mut pos = self.len;
+        while pos > at {
+            buffer[pos] = buffer[pos - 1];
+            pos -= 1;
+        }
+        buffer[pos] = c;
+
+        Self {
+            buffer,
+            len: self.len + 1,
         }
     }
 

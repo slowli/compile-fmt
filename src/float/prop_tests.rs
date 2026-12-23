@@ -1,12 +1,12 @@
 //! Property testing for floating-point formatting.
 
+use proptest::{option, prelude::*};
+
 use super::{
     decoding::check_range,
     tests::{check_repr, subnormal},
     *,
 };
-use proptest::option;
-use proptest::prelude::*;
 
 proptest! {
     #[test]

@@ -371,12 +371,16 @@ impl ArgumentWrapper<char> {
 
 #[cfg(test)]
 mod tests {
-    use rand::{RngExt, SeedableRng, rngs::StdRng};
+    use core::fmt::Alignment;
+    use std::string::ToString;
+
+    use rand::{
+        RngExt, SeedableRng,
+        distr::uniform::{UniformSampler, UniformUsize},
+        rngs::StdRng,
+    };
 
     use super::*;
-    use core::fmt::Alignment;
-    use rand::distr::uniform::{UniformSampler, UniformUsize};
-    use std::string::ToString;
 
     #[test]
     fn length_estimation_for_small_ints() {

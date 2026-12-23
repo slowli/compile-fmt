@@ -1,8 +1,9 @@
 //! Compile-time floating point number formatting.
 
+use core::num::FpCategory;
+
 use self::decoding::DecomposedFloat;
 use crate::{CompileArgs, format::ConstDefault};
-use core::num::FpCategory;
 
 mod biguint;
 mod decoding;

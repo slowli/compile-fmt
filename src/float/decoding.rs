@@ -3,8 +3,11 @@
 #[cfg(test)]
 use proptest::prelude::*;
 
-use super::biguint::{BigUint, LIMB_DECIMAL_DIGITS, POW10};
-use super::{RoundingMode, RoundingOutcome, digit_count};
+use super::{
+    RoundingMode, RoundingOutcome,
+    biguint::{BigUint, LIMB_DECIMAL_DIGITS, POW10},
+    digit_count,
+};
 use crate::CompileArgs;
 
 #[derive(Debug, Clone, Copy)]

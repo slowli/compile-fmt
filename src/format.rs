@@ -1,9 +1,12 @@
 //! `Fmt` and related types.
 
-use crate::argument::Ascii;
-use crate::float::FloatFormat;
-use crate::utils::{assert_is_ascii, count_chars};
 use core::fmt::Alignment;
+
+use crate::{
+    argument::Ascii,
+    float::FloatFormat,
+    utils::{assert_is_ascii, count_chars},
+};
 
 /// Length of a string measured in bytes and chars.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -360,9 +363,10 @@ impl FormatArgument for char {
 
 #[cfg(test)]
 mod tests {
+    use std::string::ToString;
+
     use super::*;
     use crate::compile_args;
-    use std::string::ToString;
 
     #[test]
     fn max_length_bound_is_correct() {

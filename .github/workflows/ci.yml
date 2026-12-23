@@ -67,6 +67,10 @@ jobs:
         run: cargo test --workspace --all-targets
       - name: Run doc tests
         run: cargo test --workspace --doc
+      - name: Run property tests
+        run: cargo test --release -p compile-fmt --lib prop_tests
+        env:
+          PROPTEST_CASES: 1000000
 
   build-nostd:
     runs-on: ubuntu-latest

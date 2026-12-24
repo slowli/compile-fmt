@@ -23,6 +23,7 @@ where
         check_repr(value, args.as_str())?;
     } else {
         let actual = args.as_str();
+        prop_assert!(!actual.contains('e'), "{actual}");
         if actual != expected {
             println!("Found common format divergence: {actual} / {expected}");
             prop_assert_eq!(actual.len(), expected.len());
@@ -32,7 +33,95 @@ where
     Ok(())
 }
 
+fn check_shortest_precision<T>(value: T, max_precision: usize) -> Result<(), TestCaseError>
+where
+    T: fmt::LowerExp,
+{
+    let formatted = format!("{value:e}");
+    let exp_pos = formatted.find('e').unwrap();
+    let mantissa = &formatted[..exp_pos];
+    let precision = if let Some(dot_pos) = mantissa.find('.') {
+        mantissa.len() - dot_pos - 1
+    } else {
+        0
+    };
+    prop_assert!(
+        precision <= max_precision,
+        "precision={precision}, mantissa={mantissa}"
+    );
+    Ok(())
+}
+
+fn float_format() -> impl Strategy<Value = FloatFormat> {
+    prop_oneof![
+        Just(FloatFormat::DEFAULT),
+        option::of(0_usize..=100).prop_map(FloatFormat::exp),
+    ]
+}
+
+trait FormatFloatingPoint: FloatingPoint + Copy {
+    fn estimate_len(self, fmt: FloatFormat) -> usize;
+    fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat);
+}
+
+impl FormatFloatingPoint for f32 {
+    fn estimate_len(self, fmt: FloatFormat) -> usize {
+        fmt.f32_len(self)
+    }
+
+    fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat) {
+        args.write_f32(self, fmt)
+    }
+}
+
+impl FormatFloatingPoint for f64 {
+    fn estimate_len(self, fmt: FloatFormat) -> usize {
+        fmt.f64_len(self)
+    }
+
+    fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat) {
+        args.write_f64(self, fmt)
+    }
+}
+
+fn check_len_estimate<T>(value: T, fmt: FloatFormat) -> Result<(), TestCaseError>
+where
+    T: FormatFloatingPoint,
+{
+    let estimated_len = value.estimate_len(fmt);
+    let mut args = CompileArgs::<128>::new();
+    value.write(&mut args.as_mut(), fmt);
+    let real_len = args.as_str().len();
+    prop_assert!(
+        estimated_len >= real_len,
+        "estimated={estimated_len}, real={real_len}"
+    );
+
+    if let FloatFormatInner::Exp(precision) = fmt.inner {
+        let acceptable_overhead = if precision.is_some() {
+            T::MAX_EXP_LEN - 2 // The only room for error is the number of digits in the exponent (e-308 vs e0)
+        } else {
+            T::MAX_SHORTEST_PRECISION + T::MAX_EXP_LEN - 2 // Worst case: 1 vs max mantissa digits + the diff in exp digits above
+        };
+        prop_assert!(
+            estimated_len - real_len <= acceptable_overhead,
+            "estimated={estimated_len}, real={real_len}"
+        );
+    }
+    Ok(())
+}
+
 proptest! {
+    #[test]
+    fn max_shortest_precision_is_correct_for_f32(value: f32) {
+        check_shortest_precision(value, f32::MAX_SHORTEST_PRECISION)?;
+    }
+
+    #[test]
+    fn max_shortest_precision_is_correct_for_f64(value: f64) {
+        check_shortest_precision(value, f64::MAX_SHORTEST_PRECISION)?;
+    }
+
     #[test]
     fn computing_range(value: f64) {
         if value != 0.0 && value.is_finite() {
@@ -104,23 +193,13 @@ proptest! {
     }
 
     #[test]
-    fn estimated_len_is_somewhat_accurate(value: f64, precision in option::of(0_usize..=100)) {
-        let fmt = FloatFormat::exp(precision);
-        let estimated_len = fmt.value_len(value);
-        let mut args = CompileArgs::<128>::new();
-        args.as_mut().write_f64(value, fmt);
-        let real_len = args.as_str().len();
-        prop_assert!(estimated_len >= real_len, "estimated={estimated_len}, real={real_len}");
+    fn estimated_len_is_somewhat_accurate(value: f64, fmt in float_format()) {
+        check_len_estimate(value, fmt)?;
+    }
 
-        let acceptable_overhead = if precision.is_some() {
-            3 // The only room for error is the number of digits in the exponent (e-308 vs e0)
-        } else {
-            21 // Worst case: 1 vs 19 mantissa digits + 3 exponent digits
-        };
-        prop_assert!(
-            estimated_len - real_len <= acceptable_overhead,
-            "estimated={estimated_len}, real={real_len}"
-        );
+    #[test]
+    fn estimated_len_is_somewhat_accurate_for_f32(value: f32, fmt in float_format()) {
+        check_len_estimate(value, fmt)?;
     }
 
     #[test]

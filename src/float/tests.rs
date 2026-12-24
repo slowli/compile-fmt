@@ -39,6 +39,30 @@ fn log10_ceil_is_correct() {
 }
 
 #[test]
+fn capacity_is_somewhat_correct() {
+    let capacity = FloatFormat::DEFAULT.capacity::<f64>(false);
+    assert_eq!(capacity, 23); // 17 mantissa digits + '.' + 'e' + 4 exponent digits
+    let capacity = FloatFormat::DEFAULT.capacity::<f64>(true);
+    assert_eq!(capacity, 24); // '-' + 17 mantissa digits + '.' + 'e' + 4 exponent digits
+
+    let capacity = FloatFormat::DEFAULT.capacity::<f32>(false);
+    assert_eq!(capacity, 14); // 9 mantissa digits + '.' + 'e' + 3 exponent digits
+    let capacity = FloatFormat::DEFAULT.capacity::<f32>(true);
+    assert_eq!(capacity, 15); // '-' + 9 mantissa digits + '.' + 'e' + 3 exponent digits
+
+    let capacity = FloatFormat::exp(None).capacity::<f64>(true);
+    assert_eq!(capacity, 24); // same estimate as for the default format
+    let capacity = FloatFormat::exp(Some(0)).capacity::<f64>(true);
+    assert_eq!(capacity, 7); // -1e-308
+    let capacity = FloatFormat::exp(Some(0)).capacity::<f32>(true);
+    assert_eq!(capacity, 6); // -1e-38
+    let capacity = FloatFormat::exp(Some(1)).capacity::<f64>(true);
+    assert_eq!(capacity, 9); // -1.0e-308
+    let capacity = FloatFormat::exp(Some(1)).capacity::<f32>(true);
+    assert_eq!(capacity, 8); // -1.0e-38
+}
+
+#[test]
 fn exponential_format() {
     let value = DecomposedFloat::from_f64(1e-5);
     let args = format_exp(&value, 0);

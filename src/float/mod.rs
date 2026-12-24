@@ -3,7 +3,10 @@
 use core::num::FpCategory;
 
 use self::decoding::DecomposedFloat;
-use crate::{CompileArgsMut, format::ConstDefault};
+use crate::{
+    CompileArgsMut,
+    format::{ConstDefault, FormatArgument},
+};
 
 mod biguint;
 mod decoding;
@@ -48,20 +51,34 @@ const fn digit_count(x: u64) -> usize {
 
 /// Floating point types.
 pub trait FloatingPoint: FormatArgument<Details = FloatFormat> {
+    /// Maximum mantissa precision for the shortest exponential representation.
     #[doc(hidden)] // implementation detail
     const MAX_SHORTEST_PRECISION: usize;
+    /// Maximum exponent length in bytes (including 'e' char).
     #[doc(hidden)] // implementation detail
     const MAX_EXP_LEN: usize;
+    /// Maximum length of the debug representation, excluding the sign.
+    #[doc(hidden)] // implementation detail
+    const MAX_DEBUG_LEN_WITHOUT_SIGN: usize;
 }
 
 impl FloatingPoint for f32 {
-    const MAX_SHORTEST_PRECISION: usize = 17; // FIXME
+    const MAX_SHORTEST_PRECISION: usize = 8; // e.g., in 1.40001925e-14
     const MAX_EXP_LEN: usize = 4; // "e-38"
+
+    // e.g., on 5e15 = 5000000000000000.0. This is longer than small values using the common format
+    // 0.000<9 digits> = 14 chars, and the exponential format (also 14 chars per computations below).
+    const MAX_DEBUG_LEN_WITHOUT_SIGN: usize = 18;
 }
 
 impl FloatingPoint for f64 {
-    const MAX_SHORTEST_PRECISION: usize = 17;
+    const MAX_SHORTEST_PRECISION: usize = 16; // e.g., in 2.5504650947068237e163
     const MAX_EXP_LEN: usize = 5; // "e-308"
+
+    // The worst case for the common format is a 17-digit mantissa with `e-4`,
+    // which leads to a `0.000<17 digits>` form (total 22 chars / bytes), while the exponential
+    // format has up to 23 chars / bytes per calculations below.
+    const MAX_DEBUG_LEN_WITHOUT_SIGN: usize = 23;
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -91,32 +108,31 @@ impl FloatFormat {
         }
     }
 
-    pub(crate) const fn capacity<T: FloatingPoint>(&self) -> usize {
+    pub(crate) const fn capacity<T: FloatingPoint>(&self, is_negative: bool) -> usize {
         let mantissa_capacity = match self.inner {
-            // The longest case for the common format for the debug representation are not longer
-            // than the exponential format. Indeed, the worst case is an 18-digit mantissa with `e-4`,
-            // which leads to a `0.000<18 digits>` form (total 23 chars / bytes), while the exponential
-            // format has up to 24 chars / bytes per calculations below.
-            FloatFormatInner::Debug | FloatFormatInner::Exp(None) => {
-                2 + T::MAX_SHORTEST_PRECISION
+            FloatFormatInner::Debug => {
+                return (is_negative as usize) + T::MAX_DEBUG_LEN_WITHOUT_SIGN;
             }
+            FloatFormatInner::Exp(None) => 2 + T::MAX_SHORTEST_PRECISION,
             FloatFormatInner::Exp(Some(0)) => 1,
             FloatFormatInner::Exp(Some(precision)) => 2 + precision,
         };
-        1 + mantissa_capacity + T::MAX_EXP_LEN
+        (is_negative as usize) + mantissa_capacity + T::MAX_EXP_LEN
     }
 
     const fn value_len<T: FloatingPoint>(&self, cat: FpCategory, is_negative: bool) -> usize {
         match cat {
             FpCategory::Infinite if is_negative => 4,    // "-Inf"
             FpCategory::Infinite | FpCategory::Nan => 3, // "Inf" / "NaN"
-            FpCategory::Zero if matches!(
-                self.inner,
-                FloatFormatInner::Debug | FloatFormatInner::Exp(None | Some(0))
-            ) => {
+            FpCategory::Zero
+                if matches!(
+                    self.inner,
+                    FloatFormatInner::Debug | FloatFormatInner::Exp(None | Some(0))
+                ) =>
+            {
                 is_negative as usize + 3 // sign + 0.0 / sign + 0e0
             }
-            _ => self.capacity::<T>(),
+            _ => self.capacity::<T>(is_negative),
         }
     }
 

@@ -4,7 +4,7 @@ use core::fmt::Alignment;
 
 use crate::{
     argument::Ascii,
-    float::FloatFormat,
+    float::{FloatFormat, FloatingPoint},
     utils::{assert_is_ascii, count_chars},
 };
 
@@ -168,7 +168,7 @@ where
 pub const fn exp<T: FloatingPoint>(precision: Option<usize>) -> Fmt<T> {
     let fmt = FloatFormat::exp(precision);
     Fmt {
-        capacity: StrLength::both(fmt.capacity::<T>()),
+        capacity: StrLength::both(fmt.capacity::<T>(true)), // the value *may* be negative
         details: fmt,
         pad: None,
     }
@@ -348,8 +348,13 @@ impl FormatArgument for f64 {
 }
 
 // Assumes the default `{:?}` formatting for the type.
+impl MaxLength for f32 {
+    const MAX_LENGTH: StrLength = StrLength::both(FloatFormat::DEFAULT.capacity::<Self>(true));
+}
+
+// Assumes the default `{:?}` formatting for the type.
 impl MaxLength for f64 {
-    const MAX_LENGTH: StrLength = StrLength::both(FloatFormat::DEFAULT.capacity());
+    const MAX_LENGTH: StrLength = StrLength::both(FloatFormat::DEFAULT.capacity::<Self>(true));
 }
 
 impl MaxLength for char {
@@ -418,13 +423,15 @@ mod tests {
     #[test]
     fn formatting_f64s() {
         const EXP: &str = compile_args!(
-            1.234_567_89_f32, " and ", -1.0_f64 / 3.0 => exp(None), " and ", f64::MAX => exp(Some(10))
+            1.234_567_8_f32, " and ",
+            -1.0_f64 / 3.0 => exp::<f64>(None), " and ",
+            f64::MAX => exp::<f64>(Some(10))
         )
         .as_str();
 
         assert_eq!(
             EXP,
-            "1.23456789 and -3.333333333333333e-1 and 1.7976931349e308"
+            "1.2345678 and -3.333333333333333e-1 and 1.7976931349e308"
         );
     }
 

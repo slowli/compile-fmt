@@ -10,10 +10,14 @@ use super::{
 };
 use crate::CompileArgsMut;
 
+/// Parsed representation of a number: `(-1)^sign * mantissa * 2**exponent`. We use the same type for
+/// `f32` and `f64` for simplicity (`f32` mantissas could fit into `u32`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct DecomposedFloat {
     is_negative: bool,
     mantissa: u64,
+    /// Does `mantissa` has the lowest possible value for normal values (i.e., `1 << 52` for `f64`
+    /// and `1 << 23` for `f32`)?
     is_min_mantissa: bool,
     exponent: i16,
 }
@@ -179,7 +183,7 @@ impl DecomposedFloat {
     }
 }
 
-/// Lossless base10 presentation of a floating-point value.
+/// Lossless base10 presentation of a floating-point value: `(-1)^sign * mantissa * 10**exponent`.
 #[derive(Debug, Clone)]
 struct Base10Float {
     is_negative: bool,
@@ -494,8 +498,8 @@ impl Parts {
 #[allow(clippy::cast_sign_loss)] // doesn't happen
 pub(super) fn check_range(value: &DecomposedFloat) -> Result<(), TestCaseError> {
     let mut prev = *value;
-    if prev.mantissa == 1 << 52 {
-        prev.mantissa = (1 << 53) - 1;
+    if prev.is_min_mantissa {
+        prev.mantissa = 2 * prev.mantissa - 1;
         prev.exponent -= 1;
     } else {
         prev.mantissa -= 1;

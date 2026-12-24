@@ -41,6 +41,13 @@ proptest! {
     }
 
     #[test]
+    fn computing_range_f32(value: f32) {
+        if value != 0.0 && value.is_finite() {
+            check_range(&DecomposedFloat::from_f32(value))?;
+        }
+    }
+
+    #[test]
     fn exponential_formatting(value: f64, precision in 0_usize..=100) {
         let expected = format!("{value:.precision$e}");
         let dec = DecomposedFloat::from_f64(value);

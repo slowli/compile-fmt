@@ -1,8 +1,8 @@
+use std::hint::black_box;
+
 use compile_fmt::{ArgumentWrapper, CompileArgs, exp};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
-use std::hint::black_box;
+use rand::{Rng, SeedableRng, rngs::StdRng};
 
 fn exp_shortest(criterion: &mut Criterion) {
     const RNG_SEED: u64 = 42;

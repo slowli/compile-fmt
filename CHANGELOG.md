@@ -5,6 +5,10 @@ The project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Support debug (`{:?}`) and exponential (`{:e}`) formatting of `f64` values.
+
 ## 0.2.0 - 2026-12-10
 
 ### Changed

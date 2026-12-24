@@ -159,14 +159,6 @@
 #![cfg_attr(not(test), no_std)]
 // Documentation settings.
 #![doc(html_root_url = "https://docs.rs/compile-fmt/0.2.0")]
-// Linter settings.
-#![warn(missing_debug_implementations, missing_docs, bare_trait_objects)]
-#![warn(clippy::all, clippy::pedantic)]
-#![allow(
-    clippy::missing_errors_doc,
-    clippy::must_use_candidate,
-    clippy::module_name_repetitions
-)]
 
 use core::{fmt, slice, str};
 
@@ -229,101 +221,22 @@ impl<const CAP: usize> CompileArgs<CAP> {
         }
     }
 
-    const fn write_str(self, s: &str, fmt: Option<StrFormat>) -> Self {
-        match fmt {
-            Some(StrFormat { clip_at, using }) => {
-                let clipped = ClippedStr::new(s, clip_at);
-                match clipped {
-                    ClippedStr::Full(bytes) => self.write_str_bytes(bytes),
-                    ClippedStr::Clipped(bytes) => self
-                        .write_str_bytes(bytes)
-                        .write_str_bytes(using.as_bytes()),
-                }
-            }
-            _ => self.write_str_bytes(s.as_bytes()),
-        }
-    }
-
-    const fn write_str_bytes(self, s_bytes: &[u8]) -> Self {
-        let new_len = self.len + s_bytes.len();
-        let mut buffer = self.buffer;
-        let mut pos = self.len;
-
-        while pos < new_len {
-            buffer[pos] = s_bytes[pos - self.len];
-            pos += 1;
-        }
-        Self {
-            buffer,
-            len: new_len,
-        }
-    }
-
-    /// Writes a char to this string. Largely copied from the standard library with minor changes.
-    #[allow(clippy::cast_possible_truncation)] // false positive
-    const fn write_char(self, c: char) -> Self {
-        const TAG_CONT: u8 = 0b_1000_0000;
-        const TAG_TWO_BYTES: u8 = 0b_1100_0000;
-        const TAG_THREE_BYTES: u8 = 0b_1110_0000;
-        const TAG_FOUR_BYTES: u8 = 0b_1111_0000;
-
-        let new_len = self.len + c.len_utf8();
-        let mut buffer = self.buffer;
-        let pos = self.len;
-        let code = c as u32;
-        match c.len_utf8() {
-            1 => {
-                buffer[pos] = code as u8;
-            }
-            2 => {
-                buffer[pos] = (code >> 6 & 0x_1f) as u8 | TAG_TWO_BYTES;
-                buffer[pos + 1] = (code & 0x_3f) as u8 | TAG_CONT;
-            }
-            3 => {
-                buffer[pos] = (code >> 12 & 0x_0f) as u8 | TAG_THREE_BYTES;
-                buffer[pos + 1] = (code >> 6 & 0x_3f) as u8 | TAG_CONT;
-                buffer[pos + 2] = (code & 0x_3f) as u8 | TAG_CONT;
-            }
-            4 => {
-                buffer[pos] = (code >> 18 & 0x_07) as u8 | TAG_FOUR_BYTES;
-                buffer[pos + 1] = (code >> 12 & 0x_3f) as u8 | TAG_CONT;
-                buffer[pos + 2] = (code >> 6 & 0x_3f) as u8 | TAG_CONT;
-                buffer[pos + 3] = (code & 0x_3f) as u8 | TAG_CONT;
-            }
-            _ => unreachable!(),
-        }
-
-        Self {
-            buffer,
-            len: new_len,
-        }
-    }
-
-    const fn insert_byte(self, c: u8, at: usize) -> Self {
-        assert!(c.is_ascii());
-        assert!(at <= self.len);
-
-        let mut buffer = self.buffer;
-        let mut pos = self.len;
-        while pos > at {
-            buffer[pos] = buffer[pos - 1];
-            pos -= 1;
-        }
-        buffer[pos] = c;
-
-        Self {
-            buffer,
-            len: self.len + 1,
+    const fn as_mut(&mut self) -> CompileArgsMut<'_> {
+        CompileArgsMut {
+            buffer: &mut self.buffer,
+            len: &mut self.len,
         }
     }
 
     /// Formats the provided sequence of [`Argument`]s.
     #[doc(hidden)] // implementation detail of crate macros
+    #[inline] // To promote monomorphization
     pub const fn format(arguments: &[Argument]) -> Self {
         let mut this = Self::new();
         let mut arg_i = 0;
+        let mut this_mut = this.as_mut();
         while arg_i < arguments.len() {
-            this = this.format_arg(arguments[arg_i]);
+            this_mut.format_arg(arguments[arg_i]);
             arg_i += 1;
         }
         this
@@ -337,6 +250,89 @@ impl<const CAP: usize> CompileArgs<CAP> {
             // SAFETY: Safe by construction; written bytes form a valid `str`.
             str::from_utf8_unchecked(written_slice)
         }
+    }
+}
+
+#[derive(Debug)]
+struct CompileArgsMut<'a> {
+    buffer: &'a mut [u8],
+    len: &'a mut usize,
+}
+
+impl CompileArgsMut<'_> {
+    const fn write_str(&mut self, s: &str, fmt: Option<StrFormat>) {
+        match fmt {
+            Some(StrFormat { clip_at, using }) => {
+                let clipped = ClippedStr::new(s, clip_at);
+                match clipped {
+                    ClippedStr::Full(bytes) => self.write_str_bytes(bytes),
+                    ClippedStr::Clipped(bytes) => {
+                        self.write_str_bytes(bytes);
+                        self.write_str_bytes(using.as_bytes());
+                    }
+                }
+            }
+            _ => self.write_str_bytes(s.as_bytes()),
+        }
+    }
+
+    const fn write_str_bytes(&mut self, s_bytes: &[u8]) {
+        let new_len = *self.len + s_bytes.len();
+        let mut pos = *self.len;
+
+        while pos < new_len {
+            self.buffer[pos] = s_bytes[pos - *self.len];
+            pos += 1;
+        }
+        *self.len = new_len;
+    }
+
+    /// Writes a char to this string. Largely copied from the standard library with minor changes.
+    #[allow(clippy::cast_possible_truncation)] // false positive
+    const fn write_char(&mut self, c: char) {
+        const TAG_CONT: u8 = 0b_1000_0000;
+        const TAG_TWO_BYTES: u8 = 0b_1100_0000;
+        const TAG_THREE_BYTES: u8 = 0b_1110_0000;
+        const TAG_FOUR_BYTES: u8 = 0b_1111_0000;
+
+        let new_len = *self.len + c.len_utf8();
+        let pos = *self.len;
+        let code = c as u32;
+        match c.len_utf8() {
+            1 => {
+                self.buffer[pos] = code as u8;
+            }
+            2 => {
+                self.buffer[pos] = (code >> 6 & 0x_1f) as u8 | TAG_TWO_BYTES;
+                self.buffer[pos + 1] = (code & 0x_3f) as u8 | TAG_CONT;
+            }
+            3 => {
+                self.buffer[pos] = (code >> 12 & 0x_0f) as u8 | TAG_THREE_BYTES;
+                self.buffer[pos + 1] = (code >> 6 & 0x_3f) as u8 | TAG_CONT;
+                self.buffer[pos + 2] = (code & 0x_3f) as u8 | TAG_CONT;
+            }
+            4 => {
+                self.buffer[pos] = (code >> 18 & 0x_07) as u8 | TAG_FOUR_BYTES;
+                self.buffer[pos + 1] = (code >> 12 & 0x_3f) as u8 | TAG_CONT;
+                self.buffer[pos + 2] = (code >> 6 & 0x_3f) as u8 | TAG_CONT;
+                self.buffer[pos + 3] = (code & 0x_3f) as u8 | TAG_CONT;
+            }
+            _ => unreachable!(),
+        }
+        *self.len = new_len;
+    }
+
+    const fn insert_byte(&mut self, c: u8, at: usize) {
+        assert!(c.is_ascii());
+        assert!(at <= *self.len);
+
+        let mut pos = *self.len;
+        while pos > at {
+            self.buffer[pos] = self.buffer[pos - 1];
+            pos -= 1;
+        }
+        self.buffer[pos] = c;
+        *self.len += 1;
     }
 }
 

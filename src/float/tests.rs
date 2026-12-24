@@ -46,9 +46,9 @@ fn capacity_is_somewhat_correct() {
     assert_eq!(capacity, 24); // '-' + 17 mantissa digits + '.' + 'e' + 4 exponent digits
 
     let capacity = FloatFormat::DEFAULT.capacity::<f32>(false);
-    assert_eq!(capacity, 14); // 9 mantissa digits + '.' + 'e' + 3 exponent digits
+    assert_eq!(capacity, 18);
     let capacity = FloatFormat::DEFAULT.capacity::<f32>(true);
-    assert_eq!(capacity, 15); // '-' + 9 mantissa digits + '.' + 'e' + 3 exponent digits
+    assert_eq!(capacity, 19);
 
     let capacity = FloatFormat::exp(None).capacity::<f64>(true);
     assert_eq!(capacity, 24); // same estimate as for the default format

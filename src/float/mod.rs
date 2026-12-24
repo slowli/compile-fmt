@@ -161,8 +161,10 @@ enum RoundingMode {
 enum RoundingOutcome {
     /// No rounding took place, i.e. no information about the number was lost.
     Exact,
-    /// Rounding did take place.
-    Rounded,
+    /// The value was rounded down (towards zero).
+    RoundedDown,
+    /// The value was rounded up (towards infinity).
+    RoundedUp,
 }
 
 impl CompileArgsMut<'_> {

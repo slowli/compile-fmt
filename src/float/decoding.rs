@@ -195,21 +195,30 @@ impl Base10Float {
     /// Retains no more than the specified number of total (!) decimal digits in this value.
     /// Returns the exponent shift.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
-    const fn round(&mut self, precision: usize) -> usize {
+    const fn round(&mut self, precision: usize) -> (usize, RoundingOutcome) {
         let mut digit_count = self.mantissa.digit_count();
         let mut exp_shift = 0;
-        while digit_count > precision {
-            // Example: 12345e-7 -> 123e-5
+        let mut rounding = RoundingOutcome::Exact;
+
+        // Example: 12345e-7 -> 123e-5
+        if digit_count > precision {
             let shift = digit_count - precision;
-            self.mantissa.shr10_assign(shift, RoundingMode::Round);
+            rounding = self.mantissa.shr10_assign(shift, RoundingMode::Round);
             exp_shift += shift;
             self.exponent += shift as i16;
 
             // Corner case: as a result of rounding up, `self.mantissa` can still have more digits than necessary.
-            // That's why we use a loop above, not an `if`. In practice, the loop can spin no longer than 2 iterations.
             digit_count = self.mantissa.digit_count();
+            if digit_count > precision {
+                debug_assert!(digit_count == precision + 1);
+                self.mantissa.shr10_assign(1, RoundingMode::Round);
+                // ^ `self.mantissa` was a power of 10, so we don't need to update `rounding`
+                exp_shift += 1;
+                self.exponent += 1;
+            }
         }
-        exp_shift
+
+        (exp_shift, rounding)
     }
 
     /// Writes this value in the exponential format with the provided precision (exact number of decimal
@@ -314,11 +323,11 @@ impl Base10Float {
     /// The returned mantissas all have the same scale (the exponent of this value) and are rounded to `u64`s.
     /// This is possible because the greatest possible number of significant digits for `f64` values
     /// is less than 19 digits that fit into `u64`.
-    const fn scale_and_get_range(&mut self, original: &DecomposedFloat) -> (u64, u64, u64) {
+    const fn scale_and_get_range(&mut self, original: &DecomposedFloat) -> BoundedMantissa {
         let (mut lo, mut hi) = self.range_mantissas(original);
         // `LIMB_DECIMAL_DIGITS` is always an overkill for the number of significant digits we need to retain,
         // so start with it. This will make mantissa fit into `u64`, making its handling simpler.
-        let exp_shift = self.round(LIMB_DECIMAL_DIGITS);
+        let (exp_shift, rounding) = self.round(LIMB_DECIMAL_DIGITS);
         let lo_rounding = lo.shr10_assign(exp_shift, RoundingMode::Floor);
         let hi_rounding = hi.shr10_assign(exp_shift, RoundingMode::Ceil);
         let mantissa = self.mantissa.as_u64();
@@ -339,7 +348,13 @@ impl Base10Float {
         {
             hi += 1; // Exclude the exact upper bound
         }
-        (lo, mantissa, hi)
+
+        BoundedMantissa {
+            mantissa,
+            rounding,
+            lo,
+            hi,
+        }
     }
 
     /// Returns the mantissa and decimal exponent for the shortest representation of `self`.
@@ -349,9 +364,9 @@ impl Base10Float {
             // Zeros cannot use general range logic, but it's not necessary anyway.
             (0, 0)
         } else {
-            let (lo, mantissa, hi) = self.scale_and_get_range(original);
-            let mut exp_shift = digit_count(hi) - 1;
-            let mut mantissa = Self::shorten_mantissa(mantissa, lo, hi);
+            let bounded_mantissa = self.scale_and_get_range(original);
+            let mut exp_shift = digit_count(bounded_mantissa.hi) - 1;
+            let mut mantissa = bounded_mantissa.shorten();
             debug_assert!(mantissa > 0);
 
             // Trim trailing zeros
@@ -378,18 +393,46 @@ impl Base10Float {
         self.shortest_parts(original).format_exp(args);
     }
 
+    const fn format_debug(self, args: &mut CompileArgsMut<'_>, original: &DecomposedFloat) {
+        let shortest = self.shortest_parts(original);
+        if shortest.exponent < -4 || shortest.exponent > 15 {
+            shortest.format_exp(args);
+        } else {
+            shortest.format_common(args);
+        }
+    }
+}
+
+/// Mantissa together with exclusive boundaries on the rounding range of the corresponding floating-point value.
+#[derive(Debug)]
+struct BoundedMantissa {
+    mantissa: u64,
+    /// How was the mantissa rounded to arrive at the `u64` precision?
+    rounding: RoundingOutcome,
+    lo: u64,
+    hi: u64,
+}
+
+impl BoundedMantissa {
     /// Technically, we don't need `mantissa` at all; we just need to find the maximum integer `k >= 0`
     /// for which there exists integer `m: lo < m * 10**k < hi`. However, most of impls (Rust included)
     /// prefer representations closer to the real value (`m * 10**k ≈ mantissa`).
-    const fn shorten_mantissa(mantissa: u64, mut lo: u64, mut hi: u64) -> u64 {
-        /// Round to nearest, ties to even for a small value.
-        const fn round(value: u64, modulo: u64) -> u64 {
+    const fn shorten(self) -> u64 {
+        const fn round(value: u64, rounding: RoundingOutcome, modulo: u64) -> u64 {
             let (output, remainder) = (value / modulo, value % modulo);
-            // FIXME: this doesn't always return the value closest to `mantissa` if it was rounded
-            //   while fitting into `u64`!
-            output + (remainder >= modulo / 2) as u64
+            let should_round_up = match rounding {
+                RoundingOutcome::RoundedUp => remainder > modulo / 2,
+                RoundingOutcome::RoundedDown | RoundingOutcome::Exact => remainder >= modulo / 2,
+            };
+            output + should_round_up as u64
         }
 
+        let Self {
+            mut lo,
+            mut hi,
+            mantissa,
+            rounding,
+        } = self;
         debug_assert!(lo < mantissa && mantissa < hi);
 
         let mut hi_is_exact = true;
@@ -403,7 +446,7 @@ impl Base10Float {
                 let mut rounded = if trimmed_digits == 0 {
                     return mantissa;
                 } else {
-                    round(mantissa, POW10[trimmed_digits])
+                    round(mantissa, rounding, POW10[trimmed_digits])
                 };
                 if rounded == lo {
                     rounded += 1;
@@ -415,15 +458,6 @@ impl Base10Float {
             trimmed_digits += 1;
         }
         // Because `lo + 1 < hi`, the full digit representation of `(lo + hi)/2` always fits.
-    }
-
-    const fn format_debug(self, args: &mut CompileArgsMut<'_>, original: &DecomposedFloat) {
-        let shortest = self.shortest_parts(original);
-        if shortest.exponent < -4 || shortest.exponent > 15 {
-            shortest.format_exp(args);
-        } else {
-            shortest.format_common(args);
-        }
     }
 }
 
@@ -631,8 +665,8 @@ mod tests {
     fn shortest_mantissa(value: f64) -> u64 {
         let value = DecomposedFloat::from_f64(value);
         let mut value_base10 = value.to_base10();
-        let (lo, mantissa, hi) = value_base10.scale_and_get_range(&value);
-        Base10Float::shorten_mantissa(mantissa, lo, hi)
+        let bounded_mantissa = value_base10.scale_and_get_range(&value);
+        bounded_mantissa.shorten()
     }
 
     #[test]

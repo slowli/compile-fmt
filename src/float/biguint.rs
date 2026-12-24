@@ -346,7 +346,11 @@ impl BigUint {
         }
 
         if remainder > 0 || has_positive_tail {
-            RoundingOutcome::Rounded
+            if round_up {
+                RoundingOutcome::RoundedUp
+            } else {
+                RoundingOutcome::RoundedDown
+            }
         } else {
             RoundingOutcome::Exact
         }

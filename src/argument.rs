@@ -15,7 +15,8 @@ enum ArgumentInner<'a> {
     Char(char),
     Int(i128),
     UnsignedInt(u128),
-    Float(f64, FloatFormat),
+    F32(f32, FloatFormat),
+    F64(f64, FloatFormat),
 }
 
 impl ArgumentInner<'_> {
@@ -35,7 +36,8 @@ impl ArgumentInner<'_> {
                 StrLength::both(bytes)
             }
             Self::UnsignedInt(value) => StrLength::both(log10_ceil(*value)),
-            Self::Float(value, fmt) => StrLength::both(fmt.value_len(*value)),
+            Self::F32(value, fmt) => StrLength::both(fmt.f32_len(*value)),
+            Self::F64(value, fmt) => StrLength::both(fmt.f64_len(*value)),
         }
     }
 }
@@ -135,8 +137,9 @@ impl CompileArgsMut<'_> {
             ArgumentInner::Char(c) => self.write_char(c),
             ArgumentInner::Int(value) => self.write_i128(value),
             ArgumentInner::UnsignedInt(value) => self.write_u128(value),
-            ArgumentInner::Float(value, fmt) => self.write_f64(value, fmt),
-        }
+            ArgumentInner::F32(value, fmt) => self.write_f32(value, fmt),
+            ArgumentInner::F64(value, fmt) => self.write_f64(value, fmt),
+        };
         if let Some((pad_after, using)) = pad_after {
             let mut count = 0;
             while count < pad_after {
@@ -334,6 +337,20 @@ impl_argument_wrapper_for_uint!(u32);
 impl_argument_wrapper_for_uint!(u64);
 impl_argument_wrapper_for_uint!(usize);
 
+impl ArgumentWrapper<f32> {
+    /// Performs the conversion.
+    pub const fn into_argument(self) -> Argument<'static> {
+        let (pad, fmt) = match self.fmt {
+            Some(Fmt { pad, details, .. }) => (pad, details),
+            None => (None, FloatFormat::DEFAULT),
+        };
+        Argument {
+            inner: ArgumentInner::F32(self.value, fmt),
+            pad,
+        }
+    }
+}
+
 impl ArgumentWrapper<f64> {
     /// Performs the conversion.
     pub const fn into_argument(self) -> Argument<'static> {
@@ -342,7 +359,7 @@ impl ArgumentWrapper<f64> {
             None => (None, FloatFormat::DEFAULT),
         };
         Argument {
-            inner: ArgumentInner::Float(self.value, fmt),
+            inner: ArgumentInner::F64(self.value, fmt),
             pad,
         }
     }

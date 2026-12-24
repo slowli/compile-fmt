@@ -21,7 +21,7 @@
 //!
 //! # Limitations
 //!
-//! - Only a few types from the standard library can be formatted: integers, `char`s and `str`ings.
+//! - Only a few types from the standard library can be formatted: integers, `f32` / `f64`, `char`s and `str`ings.
 //! - Formatting specifiers do not support hex encoding, debug formatting etc.
 //! - Padding logic assumes that any Unicode char has identical displayed width, which isn't really
 //!   true (e.g., there are chars that have zero width and instead combine with the previous char).
@@ -76,17 +76,21 @@
 //!
 //! ## Usage with floating-point values
 //!
-//! The library supports compile-time formatting of `f64` values in the exponential format
-//! (`{:e}` / `{:.precision$e}`).
+//! The library supports compile-time formatting of `f32` and `f64` values in the debug format (`{:?}`; used by default),
+//! or the exponential format (`{:e}` / `{:.precision$e}`) via [`exp()`] specifier. The debug format uses a common representation
+//! (e.g., `0.00123` or `-123.0`) for values with magnitude `[1e-4, 1e16)`, and falls back to the exponential
+//! format for other values, same as `{:?}`.
+//!
+//! Other formats, in particular `{}`, are intentionally unsupported because they may lead to huge capacity overheads.
 //!
 //! ```
 //! use compile_fmt::{compile_args, exp};
 //!
 //! const VAL: &str = compile_args!(
-//!     f64::MIN_POSITIVE, " to ",
-//!     f64::MAX => exp(Some(5))
+//!     f64::MIN_POSITIVE, " to ", 1.0_f64, " to ",
+//!     f64::MAX => exp::<f64>(Some(5))
 //! ).as_str();
-//! assert_eq!(VAL, "2.2250738585072014e-308 to 1.79769e308");
+//! assert_eq!(VAL, "2.2250738585072014e-308 to 1.0 to 1.79769e308");
 //!
 //! // Infinities and NaNs are correctly handled
 //! const SPECIAL: &str = compile_args!(f64::INFINITY, " and ", f64::NAN).as_str();
@@ -143,7 +147,7 @@
 //!     if value >= 0.0 {
 //!         compile_args!(capacity: 42, value => fmt::<f64>(), " is OK")
 //!     } else {
-//!         compile_args!(value => fmt::<f64>(), " must be positive")
+//!         compile_args!(value => fmt::<f64>(), " must be positive!")
 //!     }
 //! }
 //!
@@ -151,7 +155,7 @@
 //! const ERR_MESSAGE: &str = check(-f64::MIN_POSITIVE).as_str();
 //!
 //! assert_eq!(OK_MESSAGE, "100000.0 is OK");
-//! assert_eq!(ERR_MESSAGE, "-2.2250738585072014e-308 must be positive");
+//! assert_eq!(ERR_MESSAGE, "-2.2250738585072014e-308 must be positive!");
 //! ```
 //!
 //! See docs for macros and format specifiers for more examples.

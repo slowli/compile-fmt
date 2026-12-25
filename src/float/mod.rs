@@ -23,6 +23,10 @@ const fn max(x: usize, y: usize) -> usize {
     if x > y { x } else { y }
 }
 
+const fn min(x: usize, y: usize) -> usize {
+    if x < y { x } else { y }
+}
+
 /// Returns the number of decimal digits in `x`.
 const fn digit_count(x: u64) -> usize {
     match x {
@@ -157,7 +161,7 @@ enum RoundingMode {
 }
 
 /// Outcome of the rounding operation in [`BigUint::shr10_assign()`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum RoundingOutcome {
     /// No rounding took place, i.e. no information about the number was lost.
     Exact,

@@ -10,6 +10,65 @@ use super::{
 };
 use crate::CompileArgsMut;
 
+impl CompileArgsMut<'_> {
+    /// Rounds digits that this buffer ends with that start from the specified position.
+    /// `rounding` specifies the applied rounding of digits (used when breaking ties).
+    /// Returns `true` iff rounding lead to an overflow (e.g., "999" is rounded to "10").
+    const fn round_last_digit(&mut self, start_pos: usize, rounding: RoundingOutcome) -> bool {
+        debug_assert!(start_pos < *self.len);
+        if cfg!(debug_assertions) {
+            let mut i = start_pos;
+            while i < *self.len {
+                debug_assert!(self.buffer[i] >= b'0' && self.buffer[i] <= b'9');
+                i += 1;
+            }
+        }
+
+        let last_digit = self.buffer[*self.len - 1];
+        let should_round_up = if last_digit > b'5' {
+            true
+        } else if last_digit == b'5' {
+            match rounding {
+                RoundingOutcome::RoundedUp => false,
+                RoundingOutcome::RoundedDown => true,
+                RoundingOutcome::Exact => {
+                    let penultimate_digit = self.buffer[*self.len - 2];
+                    penultimate_digit & 1 == 1 // oddity of ASCII digit char is the same as the oddity of the corresponding digit
+                }
+            }
+        } else {
+            false
+        };
+
+        let overflow = if should_round_up {
+            let mut pos = *self.len - 2;
+            let mut carry = true;
+            while carry {
+                self.buffer[pos] += 1;
+                carry = self.buffer[pos] > b'9';
+                if carry {
+                    self.buffer[pos] = b'0';
+                }
+                if pos == start_pos {
+                    break;
+                }
+                pos -= 1;
+            }
+
+            if carry {
+                // Overflow rounding up. Since we add 1, we know exactly how to fill the digits: 1000....,
+                // and all zeros other than the first one are already in place!
+                self.buffer[start_pos] = b'1';
+            }
+            carry
+        } else {
+            false
+        };
+        *self.len -= 1;
+        overflow
+    }
+}
+
 /// Parsed representation of a number: `(-1)^sign * mantissa * 2**exponent`. We use the same type for
 /// `f32` and `f64` for simplicity (`f32` mantissas could fit into `u32`).
 #[derive(Debug, Clone, Copy)]
@@ -193,31 +252,23 @@ struct Base10Float {
 
 impl Base10Float {
     /// Retains no more than the specified number of total (!) decimal digits in this value.
+    /// Value after rounding may contain +1 decimal digit!
     /// Returns the exponent shift.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
     const fn round(&mut self, precision: usize) -> (usize, RoundingOutcome) {
-        let mut digit_count = self.mantissa.digit_count();
+        let digit_count = self.mantissa.floor_digit_count();
         let mut exp_shift = 0;
         let mut rounding = RoundingOutcome::Exact;
 
         // Example: 12345e-7 -> 123e-5
         if digit_count > precision {
             let shift = digit_count - precision;
-            rounding = self.mantissa.shr10_assign(shift, RoundingMode::Round);
+            rounding = self.mantissa.div_pow10_assign(shift);
             exp_shift += shift;
             self.exponent += shift as i16;
-
-            // Corner case: as a result of rounding up, `self.mantissa` can still have more digits than necessary.
-            digit_count = self.mantissa.digit_count();
-            if digit_count > precision {
-                debug_assert!(digit_count == precision + 1);
-                self.mantissa.shr10_assign(1, RoundingMode::Round);
-                // ^ `self.mantissa` was a power of 10, so we don't need to update `rounding`
-                exp_shift += 1;
-                self.exponent += 1;
-            }
         }
 
+        // FIXME: exp_shift is unused
         (exp_shift, rounding)
     }
 
@@ -230,14 +281,23 @@ impl Base10Float {
             args.write_char('-');
         }
 
-        self.round(precision + 1);
+        let (_, rounding) = self.round(precision + 1);
 
         let start_pos = *args.len;
         if precision > 0 {
-            // Write '.' at the start of the number; we'll swap it with the first digit afterwards.
+            // Write '.' at the start of the number; we'll swap it with the first digit afterward.
             args.write_char('.');
         }
-        self.mantissa.format(args);
+        let mut actual_digits = self.mantissa.format(args, precision + 2); // Account for possible extra digit
+        if actual_digits > precision + 1 {
+            debug_assert!(actual_digits == precision + 2);
+            // Round the last decimal digit
+            let digits_start = start_pos + (precision > 0) as usize;
+            if args.round_last_digit(digits_start, rounding) {
+                // Overflow rounding up; need to fix up the exponent
+                actual_digits += 1;
+            }
+        }
 
         if precision > 0 {
             // Swap '.' with the first written digit
@@ -250,7 +310,7 @@ impl Base10Float {
 
         args.write_char('e');
         // Example: 12345e-7 = 1.2345e-3
-        let exponent = self.exponent as i32 + (self.mantissa.digit_count() as i32 - 1);
+        let exponent = self.exponent as i32 + (actual_digits as i32 - 1);
         args.write_i128(exponent as i128);
     }
 
@@ -323,7 +383,8 @@ impl Base10Float {
     /// The returned mantissas all have the same scale (the exponent of this value) and are rounded to `u64`s.
     /// This is possible because the greatest possible number of significant digits for `f64` values
     /// is less than 19 digits that fit into `u64`.
-    const fn scale_and_get_range(&mut self, original: &DecomposedFloat) -> BoundedMantissa {
+    const fn scale_and_get_range(&mut self, _original: &DecomposedFloat) -> BoundedMantissa {
+        /*
         let (mut lo, mut hi) = self.range_mantissas(original);
         // `LIMB_DECIMAL_DIGITS` is always an overkill for the number of significant digits we need to retain,
         // so start with it. This will make mantissa fit into `u64`, making its handling simpler.
@@ -355,6 +416,8 @@ impl Base10Float {
             lo,
             hi,
         }
+         */
+        todo!()
     }
 
     /// Returns the mantissa and decimal exponent for the shortest representation of `self`.
@@ -625,6 +688,80 @@ mod tests {
     }
 
     #[test]
+    fn rounding_written_digits() {
+        let all_roundings = [
+            RoundingOutcome::Exact,
+            RoundingOutcome::Exact,
+            RoundingOutcome::RoundedDown,
+        ];
+
+        for rounding in all_roundings {
+            let mut args = CompileArgs::<128>::new();
+            args.as_mut().write_str_bytes(b"123456789");
+            args.as_mut().round_last_digit(0, rounding);
+            assert_eq!(args.as_str(), "12345679");
+        }
+
+        for rounding in all_roundings {
+            let mut args = CompileArgs::<128>::new();
+            args.as_mut().write_str_bytes(b"987654321");
+            args.as_mut().round_last_digit(0, rounding);
+            assert_eq!(args.as_str(), "98765432");
+        }
+
+        for rounding in [RoundingOutcome::Exact, RoundingOutcome::RoundedDown] {
+            let mut args = CompileArgs::<128>::new();
+            args.as_mut().write_str_bytes(b"5555");
+            args.as_mut().round_last_digit(0, rounding);
+            assert_eq!(args.as_str(), "556");
+        }
+        let mut args = CompileArgs::<128>::new();
+        args.as_mut().write_str_bytes(b"5555");
+        args.as_mut()
+            .round_last_digit(0, RoundingOutcome::RoundedUp);
+        assert_eq!(args.as_str(), "555");
+
+        for rounding in [RoundingOutcome::Exact, RoundingOutcome::RoundedUp] {
+            let mut args = CompileArgs::<128>::new();
+            args.as_mut().write_str_bytes(b"5585");
+            args.as_mut().round_last_digit(0, rounding);
+            assert_eq!(args.as_str(), "558");
+        }
+
+        let mut args = CompileArgs::<128>::new();
+        args.as_mut().write_str_bytes(b"5585");
+        args.as_mut()
+            .round_last_digit(0, RoundingOutcome::RoundedDown);
+        assert_eq!(args.as_str(), "559");
+
+        let mut args = CompileArgs::<128>::new();
+        args.as_mut().write_str_bytes(b"999");
+        let overflow = args
+            .as_mut()
+            .round_last_digit(0, RoundingOutcome::RoundedDown);
+        assert!(overflow);
+        assert_eq!(args.as_str(), "10");
+    }
+
+    #[test]
+    fn formatting_base10_float() {
+        let value = DecomposedFloat::from_f32(1e-5).reduced().to_base10();
+        let mut args = CompileArgs::<128>::new();
+        value.format_exponential(&mut args.as_mut(), 0);
+        assert_eq!(args.as_str(), "1e-5");
+
+        let value = DecomposedFloat::from_f32(1e-5).reduced().to_base10();
+        let mut args = CompileArgs::<128>::new();
+        value.format_exponential(&mut args.as_mut(), 4);
+        assert_eq!(args.as_str(), "1.0000e-5");
+
+        let value = DecomposedFloat::from_f32(9.656187e24).reduced().to_base10();
+        let mut args = CompileArgs::<128>::new();
+        value.format_exponential(&mut args.as_mut(), 0);
+        assert_eq!(args.as_str(), "1e25");
+    }
+
+    #[test]
     fn converting_base10_float() {
         let value = DecomposedFloat::from_f64(1.234_567_89);
         let base10 = value.to_base10();
@@ -635,30 +772,34 @@ mod tests {
 
         {
             let mut shifted = base10.mantissa;
-            shifted.shr10_assign(5, RoundingMode::Round);
+            let rounding = shifted.div_pow10_assign(5);
             assert_eq_str(&shifted, "123456788999999989009381806681631132960319519043");
+            assert_eq!(rounding, RoundingOutcome::RoundedUp);
         }
         {
             let mut shifted = base10.mantissa;
-            shifted.shr10_assign(8, RoundingMode::Round);
+            let rounding = shifted.div_pow10_assign(8);
             assert_eq_str(&shifted, "123456788999999989009381806681631132960319519");
+            assert_eq!(rounding, RoundingOutcome::RoundedDown);
         }
         {
             let mut shifted = base10.mantissa;
-            shifted.shr10_assign(23, RoundingMode::Round);
+            let rounding = shifted.div_pow10_assign(23);
             assert_eq_str(&shifted, "123456788999999989009381806682");
+            assert_eq!(rounding, RoundingOutcome::RoundedUp);
         }
         {
             let mut shifted = base10.mantissa;
-            shifted.shr10_assign(2 * LIMB_DECIMAL_DIGITS, RoundingMode::Round);
+            let rounding = shifted.div_pow10_assign(2 * LIMB_DECIMAL_DIGITS);
             assert_eq_str(&shifted, "123456789000000");
+            assert_eq!(rounding, RoundingOutcome::RoundedUp);
         }
     }
 
     fn assert_eq_str(lhs: &BigUint, rhs: &str) {
         assert_eq!(*lhs, BigUint::parse(rhs));
         let mut buffer = CompileArgs::<128>::new();
-        lhs.format(&mut buffer.as_mut());
+        lhs.format(&mut buffer.as_mut(), rhs.len());
         assert_eq!(buffer.as_str(), rhs);
     }
 

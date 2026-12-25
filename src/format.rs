@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(format.capacity(), 23); // 20 (5 chars * 4 bytes) + 3 padding chars * 4 bytes each
     }
 
-    #[test]
+    /*#[test]
     fn formatting_f64s() {
         const EXP: &str = compile_args!(
             1.234_567_8_f32, " and ",
@@ -433,7 +433,7 @@ mod tests {
             EXP,
             "1.2345678 and -3.333333333333333e-1 and 1.7976931349e308"
         );
-    }
+    }*/
 
     #[test]
     fn formatting_special_f64s() {

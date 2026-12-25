@@ -164,7 +164,7 @@
 // Documentation settings.
 #![doc(html_root_url = "https://docs.rs/compile-fmt/0.2.0")]
 
-use core::{fmt, slice, str};
+use core::{fmt, ops, slice, str};
 
 mod argument;
 mod float;
@@ -337,6 +337,28 @@ impl CompileArgsMut<'_> {
         }
         self.buffer[pos] = c;
         *self.len += 1;
+    }
+
+    const fn remove_range(&mut self, range: ops::Range<usize>) {
+        /// Adapted from `slice::copy_within()` to be `const fn`-compatible.
+        const fn copy_within(buffer: &mut [u8], src: ops::RangeFrom<usize>, dest: usize) {
+            let (src_start, src_end) = (src.start, buffer.len());
+            let count = src_end - src_start;
+            assert!(dest <= buffer.len() - count, "dest is out of bounds");
+            // SAFETY: the conditions for `ptr::copy` have all been checked above,
+            // as have those for `ptr::add`.
+            unsafe {
+                // Derive both `src_ptr` and `dest_ptr` from the same loan
+                let ptr = buffer.as_mut_ptr();
+                let src_ptr = ptr.add(src_start);
+                let dest_ptr = ptr.add(dest);
+                core::ptr::copy(src_ptr, dest_ptr, count);
+            }
+        }
+
+        assert!(range.end <= *self.len);
+        copy_within(self.buffer, range.end.., range.start);
+        *self.len -= range.end - range.start;
     }
 }
 

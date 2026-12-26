@@ -129,22 +129,65 @@ impl BigUint {
         Self { digits, len }
     }
 
-    // FIXME: can shift left instead
-    pub(super) const fn mul_pow2(&mut self, mut exp: usize) {
-        while exp >= 63 {
-            self.mul_assign(1 << 63);
-            exp -= 63;
+    /// Multiplies self by the given power of 2.
+    pub(super) const fn mul_pow2(&mut self, exp: usize) {
+        let shift_in_limb = exp % 64;
+        if shift_in_limb != 0 {
+            let mut limb_i = 0;
+            let mut carry = 0;
+            while limb_i < self.len {
+                let next_carry = self.digits[limb_i] >> (64 - shift_in_limb);
+                debug_assert!(next_carry < 1 << shift_in_limb);
+                self.digits[limb_i] = self.digits[limb_i] << shift_in_limb | carry;
+                carry = next_carry;
+                limb_i += 1;
+            }
+
+            if carry > 0 {
+                self.digits[self.len] = carry;
+                self.len += 1;
+            }
         }
-        self.mul_assign(1 << exp);
+
+        let limb_shift = exp / 64;
+        if limb_shift > 0 {
+            self.len += limb_shift;
+            let mut limb_i = self.len - 1;
+            loop {
+                self.digits[limb_i] = self.digits[limb_i - limb_shift];
+                self.digits[limb_i - limb_shift] = 0;
+                if limb_i == limb_shift {
+                    break;
+                }
+                limb_i -= 1;
+            }
+        }
     }
 
-    // FIXME: can shift right instead
-    const fn div_pow2(&mut self, mut exp: usize) {
-        while exp >= 63 {
-            self.div_assign(1 << 63);
-            exp -= 63;
+    /// Divides self by the given power of 2 rounding towards zero.
+    const fn div_pow2(&mut self, exp: usize) {
+        debug_assert!(exp < 64); // Used with exp == 1 so far
+        if exp == 0 || self.len == 0 {
+            return; // No-op shift
         }
-        self.div_assign(1 << exp);
+
+        let mask = (1 << exp) - 1;
+        let mut limb_i = self.len - 1;
+        let mut carry = 0;
+        loop {
+            let next_carry = self.digits[limb_i] & mask;
+            self.digits[limb_i] = (self.digits[limb_i] >> exp) | (carry << (64 - exp));
+            carry = next_carry;
+
+            if limb_i == 0 {
+                break;
+            }
+            limb_i -= 1;
+        }
+
+        if self.digits[self.len - 1] == 0 {
+            self.len -= 1;
+        }
     }
 
     pub(super) const fn mul_pow5(&mut self, mut exp: usize) {
@@ -485,5 +528,34 @@ mod tests {
 
         let i = BigUint::parse("1000000000000000000000000");
         assert_eq!(i.floor_digit_count(), 24);
+    }
+
+    #[test]
+    fn mul_pow2_works() {
+        let mut value = BigUint::new(1);
+        value.mul_pow2(1);
+        assert_eq!(value, BigUint::new(2));
+        value.mul_pow2(5);
+        assert_eq!(value, BigUint::new(64));
+        value.mul_pow2(10);
+        assert_eq!(value, BigUint::new(65_536));
+        value.mul_pow2(60);
+        assert_eq!(value, BigUint::parse("75557863725914323419136"));
+
+        let mut value = BigUint::new(14_937_649);
+        value.mul_pow2(96);
+        assert_eq!(
+            value,
+            BigUint::parse("1183482482553038168189864196192600064")
+        );
+    }
+
+    #[test]
+    fn div_pow2_works() {
+        let mut value = BigUint::parse("11497177183628082275390625");
+        value.div_pow2(1);
+        assert_eq!(value, BigUint::parse("5748588591814041137695312"));
+        value.div_pow2(1);
+        assert_eq!(value, BigUint::parse("2874294295907020568847656"));
     }
 }

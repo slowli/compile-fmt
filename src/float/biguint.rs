@@ -41,8 +41,8 @@ pub(super) const POW10: [u64; LIMB_DECIMAL_DIGITS + 1] = {
 /// Importantly, limbs are base `LIMB_BASE = 10 ** 19`, not ordinary `2 ** 64`!
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct BigUint {
-    digits: [u64; LIMB_COUNT],
-    len: usize,
+    pub(super) digits: [u64; LIMB_COUNT],
+    pub(super) len: usize,
 }
 
 impl fmt::Debug for BigUint {
@@ -165,7 +165,7 @@ impl BigUint {
     }
 
     /// Divides self by the given power of 2 rounding towards zero.
-    const fn div_pow2(&mut self, exp: usize) {
+    pub(super) const fn div_pow2(&mut self, exp: usize) {
         debug_assert!(exp < 64); // Used with exp == 1 so far
         if exp == 0 || self.len == 0 {
             return; // No-op shift
@@ -233,7 +233,7 @@ impl BigUint {
         log10_floor(bits)
     }
 
-    const fn is_odd(&self) -> bool {
+    pub(super) const fn is_odd(&self) -> bool {
         self.digits[0] & 1 == 1
     }
 
@@ -259,7 +259,7 @@ impl BigUint {
     }
 
     /// Adds a small integer to this integer in place.
-    const fn add_assign(&mut self, rhs: u64) {
+    pub(super) const fn add_assign(&mut self, rhs: u64) {
         let mut limb_i = 0;
         let mut carry = rhs;
         while limb_i < self.len {

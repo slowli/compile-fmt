@@ -12,6 +12,7 @@ mod biguint;
 mod decoding;
 #[cfg(test)]
 mod prop_tests;
+mod ryu;
 #[cfg(test)]
 mod tests;
 

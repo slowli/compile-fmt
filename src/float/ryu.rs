@@ -51,7 +51,7 @@ const fn ceil_log2_exp5(exp: usize) -> usize {
 ///
 /// `exp` may be negative (used e.g., for `1 / 5**k` approximations).
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct RyuInt {
+pub(super) struct RyuInt {
     /// Lower mantissa bits.
     lo: u64,
     /// Upper mantissa bits.
@@ -61,7 +61,7 @@ struct RyuInt {
 }
 
 impl RyuInt {
-    const fn new(small: u64) -> Self {
+    pub(super) const fn new(small: u64) -> Self {
         Self {
             lo: small,
             hi: 0,
@@ -240,6 +240,51 @@ impl RyuInt {
             this = this.mul(&INV_POW5_256);
         }
         this
+    }
+
+    pub(super) const fn mul_pow2(&self, exp: i16) -> Self {
+        Self {
+            exp: self.exp.checked_add(exp).expect("exponent overflow"),
+            ..*self
+        }
+    }
+
+    pub(super) const fn mul_pow5(&self, exp: i16) -> Self {
+        if exp >= 0 {
+            self.mul(&Self::pow5(exp as usize))
+        } else {
+            self.mul(&Self::inv_pow5((-exp) as usize))
+        }
+    }
+
+    /// Rounds to nearest and towards infinity on ties. Returns `None` on overflow.
+    pub(super) const fn as_u64(&self) -> Option<u64> {
+        if self.exp >= 64 {
+            None
+        } else if self.exp >= 0 {
+            if self.hi != 0 {
+                return None;
+            }
+            self.lo.checked_shl(self.exp as u32)
+        } else {
+            let shift = -self.exp as u32; // > 0
+            let mantissa = self.lo as u128 + ((self.hi as u128) << 64);
+
+            let remainder_mask = (1_u128 << shift) - 1;
+            let remainder = mantissa & remainder_mask;
+            let half = 1_u128 << (shift - 1);
+
+            let mut mantissa = mantissa >> shift;
+            if remainder > half || (remainder == half && mantissa % 2 == 1) {
+                mantissa += 1;
+            }
+
+            if mantissa > u64::MAX as u128 {
+                None
+            } else {
+                Some(mantissa as u64)
+            }
+        }
     }
 }
 

@@ -1,8 +1,26 @@
 use std::hint::black_box;
 
 use compile_fmt::{ArgumentWrapper, CompileArgs, exp};
-use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use criterion::{
+    BenchmarkGroup, BenchmarkId, Criterion, criterion_group, criterion_main, measurement::WallTime,
+};
 use rand::{Rng, SeedableRng, rngs::StdRng};
+
+fn bench_precision(group: &mut BenchmarkGroup<'_, WallTime>, value: f64, precision: usize) {
+    let id = BenchmarkId::new("std", format!("{value:e}"));
+    group.bench_with_input(id, &value, |bencher, &value| {
+        bencher.iter(|| format!("{:.precision$e}", black_box(value)));
+    });
+    let id = BenchmarkId::new("compile", format!("{value:e}"));
+    group.bench_with_input(id, &value, |bencher, &value| {
+        bencher.iter(|| {
+            let arg = ArgumentWrapper::new(black_box(value))
+                .with_fmt(exp(Some(precision)))
+                .into_argument();
+            CompileArgs::<128>::format(&[arg])
+        });
+    });
+}
 
 fn exp_shortest(criterion: &mut Criterion) {
     const RNG_SEED: u64 = 42;
@@ -27,22 +45,17 @@ fn exp_shortest(criterion: &mut Criterion) {
     }
     group.finish();
 
+    let mut group = criterion.benchmark_group("exp_16");
+    for &value in &values {
+        bench_precision(&mut group, value, 16);
+    }
+    group.finish();
+
     let mut group = criterion.benchmark_group("exp_100");
     for &value in &values {
-        let id = BenchmarkId::new("std", format!("{value:e}"));
-        group.bench_with_input(id, &value, |bencher, &value| {
-            bencher.iter(|| format!("{:.100e}", black_box(value)));
-        });
-        let id = BenchmarkId::new("compile", format!("{value:e}"));
-        group.bench_with_input(id, &value, |bencher, &value| {
-            bencher.iter(|| {
-                let arg = ArgumentWrapper::new(black_box(value))
-                    .with_fmt(exp(Some(100)))
-                    .into_argument();
-                CompileArgs::<128>::format(&[arg])
-            });
-        });
+        bench_precision(&mut group, value, 100);
     }
+    group.finish();
 }
 
 criterion_group!(benches, exp_shortest);

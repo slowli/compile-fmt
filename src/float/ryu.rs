@@ -1,6 +1,6 @@
 //! Approximate big integer arithmetic used for shortest exp representation as per Ryu algorithm.
 
-use super::biguint::BigUint;
+use super::{RoundingOutcome, biguint::BigUint};
 
 /// Maximum power of 5 that fits into `u64`.
 const MAX_U64_EXP5: usize = 26;
@@ -61,6 +61,9 @@ pub(super) struct RyuInt {
 }
 
 impl RyuInt {
+    /// Number of accurate decimal digits retained for implemented arithmetic operations on `f64` inputs.
+    pub(super) const ACCURATE_DIGITS: usize = 18;
+
     pub(super) const fn new(small: u64) -> Self {
         Self {
             lo: small,
@@ -258,14 +261,17 @@ impl RyuInt {
     }
 
     /// Rounds to nearest and towards infinity on ties. Returns `None` on overflow.
-    pub(super) const fn as_u64(&self) -> Option<u64> {
+    pub(super) const fn as_u64(&self) -> Option<(u64, RoundingOutcome)> {
         if self.exp >= 64 {
             None
         } else if self.exp >= 0 {
             if self.hi != 0 {
                 return None;
             }
-            self.lo.checked_shl(self.exp as u32)
+            let Some(value) = self.lo.checked_shl(self.exp as u32) else {
+                return None;
+            };
+            Some((value, RoundingOutcome::Exact))
         } else {
             let shift = -self.exp as u32; // > 0
             let mantissa = self.lo as u128 + ((self.hi as u128) << 64);
@@ -275,14 +281,20 @@ impl RyuInt {
             let half = 1_u128 << (shift - 1);
 
             let mut mantissa = mantissa >> shift;
-            if remainder > half || (remainder == half && mantissa % 2 == 1) {
-                mantissa += 1;
-            }
+            let should_round_up = remainder > half || (remainder == half && mantissa % 2 == 1);
+            mantissa += should_round_up as u128;
 
             if mantissa > u64::MAX as u128 {
                 None
             } else {
-                Some(mantissa as u64)
+                let rounding = if remainder == 0 {
+                    RoundingOutcome::Exact
+                } else if should_round_up {
+                    RoundingOutcome::RoundedUp
+                } else {
+                    RoundingOutcome::RoundedDown
+                };
+                Some((mantissa as u64, rounding))
             }
         }
     }

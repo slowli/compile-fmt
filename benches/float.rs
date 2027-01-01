@@ -22,7 +22,7 @@ fn bench_precision(group: &mut BenchmarkGroup<'_, WallTime>, value: f64, precisi
     });
 }
 
-fn exp_shortest(criterion: &mut Criterion) {
+fn format_exp(criterion: &mut Criterion) {
     const RNG_SEED: u64 = 42;
 
     let mut rng = StdRng::seed_from_u64(RNG_SEED);
@@ -58,5 +58,5 @@ fn exp_shortest(criterion: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, exp_shortest);
+criterion_group!(benches, format_exp);
 criterion_main!(benches);

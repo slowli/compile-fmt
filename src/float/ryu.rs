@@ -30,7 +30,7 @@ const fn limbs_from_products(lo: u128, mid: u128, hi: u128) -> [u64; 4] {
 const fn combine_bits(hi: u64, lo: u64, hi_bits: u32) -> u64 {
     assert!(0 < hi_bits && hi_bits <= 64);
     let hi_part = hi << (64 - hi_bits);
-    let lo_part = lo.unbounded_shr(hi_bits);
+    let lo_part = if hi_bits == 64 { 0 } else { lo >> hi_bits };
     hi_part | lo_part
 }
 

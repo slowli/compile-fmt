@@ -253,6 +253,7 @@ impl DecomposedFloat {
     /// i.e., the returned value will contain either `digits` or `digits + 1` decimal digits.
     const fn to_ryu(self, digits: usize) -> (u64, RoundingOutcome, i16) {
         assert!(digits <= RyuInt::ACCURATE_DIGITS);
+
         let exp = ceil_log10_estimate(self.mantissa, self.exponent);
         let q = exp - digits as i16;
         // m * 2**k / 10**q = m * 2**(k-q) * 5**-q.
@@ -290,7 +291,8 @@ impl DecomposedFloat {
     const fn to_ryu_parts(self, precision: usize) -> Parts {
         let (mut mantissa, rounding, mut exp) = self.to_ryu(precision + 1);
         debug_assert!(mantissa >= POW10[precision]);
-        debug_assert!(mantissa < POW10[precision + 2]);
+        // We can reach `POW10[precision + 2]` as a result of rounding up. This is handled gracefully below.
+        debug_assert!(mantissa <= POW10[precision + 2]);
 
         if mantissa >= POW10[precision + 1] {
             mantissa = round::<true>(mantissa, rounding, 10);
@@ -351,9 +353,19 @@ impl DecomposedFloat {
         let (mantissa, rounding) = multiplier
             .mul(self.mantissa, 0, RoundingMode::Round)
             .unwrap();
-        if mantissa < POW10[RyuInt::ACCURATE_DIGITS] {
+
+        // The shortened mantissa will be computed relative to the `hi` base-10 exponent, which may exceed
+        // the base-10 exponent of `mantissa`. E.g., for the `f64` subnormal with mantissa=2:
+        //
+        //   mantissa =  9881312916824930884,
+        //   hi       = 12351641146031163605,
+        //
+        // so the returned short mantissa (1) has to have +1 exponent.
+        if hi < POW10[RyuInt::ACCURATE_DIGITS] {
             // See `Self::to_ryu_parts()` for an explanation why this works
             exp -= 1;
+        } else if hi > POW10[RyuInt::ACCURATE_DIGITS + 1] {
+            exp += 1;
         }
 
         let bounded = BoundedMantissa {
@@ -371,13 +383,16 @@ impl DecomposedFloat {
             // Zeros cannot use general range logic, but it's not necessary anyway.
             (0, 0)
         } else {
-            let (bounded_mantissa, exponent) = self.ryu_bounds();
+            let (bounded_mantissa, mut exponent) = self.ryu_bounds();
             let mut mantissa = bounded_mantissa.shorten();
             debug_assert!(mantissa > 0);
 
-            // Trim trailing zeros; this doesn't change the base-10 exponent.
+            // Usually, the shortened mantissa cannot end with zeros because then it would be shortened further.
+            // The only case when it ends with zeros is if was rounded up (e.g., 9.87 -> 10); i.e., zeros are significant
+            // and their reduction must increase `exponent` correspondingly.
             while mantissa % 10 == 0 {
                 mantissa /= 10;
+                exponent += 1;
             }
             (mantissa, exponent)
         };
@@ -1071,6 +1086,20 @@ mod tests {
                 rounding: RoundingOutcome::RoundedDown,
                 lo: 916078992076169084,
                 hi: 916078992076169216,
+            }
+        );
+    }
+
+    #[test]
+    fn ryu_parts_with_max_mantissa() {
+        let dec = DecomposedFloat::from_f64(-9.964716970612693e145);
+        let parts = dec.to_ryu_parts(0);
+        assert_eq!(
+            parts,
+            Parts {
+                is_negative: true,
+                mantissa: 1,
+                exponent: 146,
             }
         );
     }

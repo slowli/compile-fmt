@@ -14,10 +14,10 @@ arbitrary = { workspace = true, features = ["derive"] }
 
 compile-fmt = { path = ".." }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(false)'.dependencies]
 # Have `cargo-afl-common` as a dependency in the workspace tree, so that it can be downloaded
-# via `cargo fetch`. The dependency is Unix-specific because `xdg`, a dependency of `cargo-afl-common`,
-# doesn't compile on Windows.
+# via `cargo fetch`. The dependency is de facto always disabled so it doesn't impact compilation time
+# and does not trigger `cargo::unused_dependencies` warning.
 cargo-afl-common.workspace = true
 
 [lints]

@@ -1,12 +1,16 @@
 [package]
 name = "compile-fmt-fuzz"
-version = "0.0.0"
-edition = "2024"
 publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-afl = "0.19.2"
-arbitrary = { version = "1.5.0", features = ["derive"] }
+afl.workspace = true
+arbitrary = { workspace = true, features = ["derive"] }
 
 compile-fmt = { path = ".." }
 

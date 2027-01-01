@@ -71,7 +71,12 @@ jobs:
           crate: cargo-afl
           version: "=0.19.2" # Must *exactly* match the `afl` crate version
       - name: Build AFL executable
-        run: cargo afl config --build
+        # Check whether the AFL binary is installed; if not, build it.
+        # If the binary is present, its version will be mentioned in the `cargo afl --version` output.
+        run: |
+          afl_version="$(cargo afl --version)"
+          echo "$afl_version"
+          [[ "$afl_version" =~ "AFL++ version" ]] || cargo afl config --build
 
       - name: Format
         run: cargo fmt --all -- --check --config imports_granularity=Crate --config group_imports=StdExternalCrate

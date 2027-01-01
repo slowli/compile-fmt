@@ -14,6 +14,7 @@ mod decoding;
 #[cfg(test)]
 mod prop_tests;
 mod ryu;
+mod ryu_conv;
 #[cfg(test)]
 mod testonly;
 #[cfg(test)]

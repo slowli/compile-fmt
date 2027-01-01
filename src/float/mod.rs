@@ -2,12 +2,12 @@
 
 use core::num::FpCategory;
 
-use self::biguint::BigUint;
 use crate::{
     CompileArgsMut,
     format::{ConstDefault, FormatArgument},
 };
 
+mod base10;
 mod biguint;
 mod decoding;
 #[cfg(test)]
@@ -197,14 +197,6 @@ struct DecomposedFloat {
     /// Does `mantissa` has the lowest possible value for normal values (i.e., `1 << 52` for `f64`
     /// and `1 << 23` for `f32`)?
     is_min_mantissa: bool,
-    exponent: i16,
-}
-
-/// Lossless base10 presentation of a floating-point value: `(-1)^sign * mantissa * 10**exponent`.
-#[derive(Debug, Clone)]
-struct Base10Float {
-    is_negative: bool,
-    mantissa: BigUint,
     exponent: i16,
 }
 

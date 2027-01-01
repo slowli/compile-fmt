@@ -5,7 +5,8 @@ use core::{cmp, error::Error, fmt, str::FromStr};
 use proptest::{prelude::TestCaseError, prop_assert, prop_assert_eq};
 
 use super::{
-    Base10Float, BoundedMantissa, DecomposedFloat, Parts, RoundingMode, RoundingOutcome,
+    BoundedMantissa, DecomposedFloat, Parts, RoundingMode, RoundingOutcome,
+    base10::Base10Float,
     biguint::{BigUint, POW10},
     round,
     ryu::RyuInt,

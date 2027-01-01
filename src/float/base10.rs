@@ -23,17 +23,16 @@ impl CompileArgsMut<'_> {
         let last_digit = self.buffer[*self.len - 1];
         let should_round_up = if last_digit > b'5' {
             true
-        } else if last_digit == b'5' {
-            match rounding {
-                Rounding::RoundedUp => false,
-                Rounding::RoundedDown => true,
-                Rounding::Exact => {
-                    let penultimate_digit = self.buffer[*self.len - 2];
-                    penultimate_digit & 1 == 1 // oddity of ASCII digit char is the same as the oddity of the corresponding digit
-                }
-            }
         } else {
-            false
+            last_digit == b'5'
+                && match rounding {
+                    Rounding::RoundedUp => false,
+                    Rounding::RoundedDown => true,
+                    Rounding::Exact => {
+                        let penultimate_digit = self.buffer[*self.len - 2];
+                        penultimate_digit & 1 == 1 // oddity of ASCII digit char is the same as the oddity of the corresponding digit
+                    }
+                }
         };
 
         let overflow = if should_round_up {

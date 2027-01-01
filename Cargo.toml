@@ -42,7 +42,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/slowli/compile-fmt"
 
 [workspace.dependencies]
-afl = "0.19.2"
+afl = "=0.19.2" # Pinned since it needs to match exactly the `cargo-afl` version installed in CI
 arbitrary = "1.5.0"
 criterion = "0.8.2"
 doc-comment = "0.3.3"

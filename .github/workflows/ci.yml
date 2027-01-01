@@ -34,6 +34,9 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    env:
+      # Necessary for reliable AFL builds; default `target-cpu=native` may lead to incompatible cached instructions
+      RUSTFLAGS: -C target-cpu=x86-64-v3
 
     steps:
       - uses: actions/checkout@v7
@@ -43,18 +46,25 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
-      - name: Install cargo-deny
-        uses: baptiste0928/cargo-install@v2
-        with:
-          crate: cargo-deny
-          version: "^0.20"
-
       - name: Cache cargo build
         uses: actions/cache@v6
         with:
-          path: target
+          path: |
+            target
+            ~/.cargo
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo
+
+      - name: Install cargo-deny
+        uses: baptiste0928/cargo-install@v3
+        with:
+          crate: cargo-deny
+          version: "^0.22"
+      - name: Install cargo-afl
+        uses: baptiste0928/cargo-install@v3
+        with:
+          crate: cargo-afl
+          version: "=0.19.2" # Must *exactly* match the `afl` crate version
 
       - name: Format
         run: cargo fmt --all -- --check --config imports_granularity=Crate --config group_imports=StdExternalCrate
@@ -71,6 +81,21 @@ jobs:
         run: cargo test --release -p compile-fmt --lib prop_tests
         env:
           PROPTEST_CASES: 1000000
+
+      - name: Build fuzzer
+        run: cargo afl build -p compile-fmt-fuzz --release
+
+      - name: Run fuzzer for a bit
+        run: |
+          AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
+          cargo afl fuzz -i fuzz/in -o fuzz/out -V 60 target/release/compile-fmt-fuzz
+
+      - name: Fail if the fuzzer found a crash or aborted
+        run: |
+          if [ -d fuzz/out/default/crashes ]; then
+            cargo run -p compile-fmt-fuzz --bin debug -- fuzz/out/default/crashes
+            exit 1
+          fi
 
   build-nostd:
     runs-on: ubuntu-latest

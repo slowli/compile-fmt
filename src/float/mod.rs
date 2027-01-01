@@ -1,4 +1,11 @@
-//! Compile-time floating point number formatting.
+//! Compile-time floating point number formatting. Based on the Ryu algorithm:
+//!
+//! Ulf Adams, Ryu: Fast Float-to-String Conversion, in:
+//! Proceedings of the 39th ACM SIGPLAN Conference on Programming Language Design and Implementation,
+//! pp. 270-282, https://dl.acm.org/doi/epdf/10.1145/3192366.3192369
+//!
+//! Ryu arithmetic with `u128` precision is used for shortest exponential formatting and exponential formatting
+//! with precision <= 17, while higher precisions use naive big integer arithmetic.
 
 use core::num::FpCategory;
 
@@ -151,7 +158,7 @@ impl FloatFormat {
     }
 }
 
-/// Rounding mode used in [`BigUint::shr10_assign()`].
+/// Rounding mode.
 #[derive(Debug, Clone, Copy)]
 enum RoundingMode {
     /// Round towards zero.
@@ -162,7 +169,7 @@ enum RoundingMode {
     Round,
 }
 
-/// Outcome of the rounding operation in [`BigUint::shr10_assign()`].
+/// Outcome of a rounding operation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Rounding {
     /// No rounding took place, i.e. no information about the number was lost.

@@ -99,7 +99,6 @@ impl Base10Float {
     /// digits after the decimal dot).
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     // ^ triggered by exponent value conversions; exponents are small enough for it not to be an issue
-    #[cold]
     pub(super) const fn format_exponential(
         mut self,
         args: &mut CompileArgsMut<'_>,
@@ -146,6 +145,7 @@ impl Base10Float {
 impl DecomposedFloat {
     /// Converts this number to base10 *losslessly*.
     #[allow(clippy::cast_sign_loss)] // doesn't happen due to checks
+    #[cold]
     pub(super) const fn to_base10(self) -> Base10Float {
         let mut mantissa = BigUint::new(self.mantissa);
         let exponent = if self.exponent >= 0 {

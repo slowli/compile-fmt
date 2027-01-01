@@ -59,6 +59,7 @@ impl BoundedMantissa {
 
 impl DecomposedFloat {
     /// Returns a bounded mantissa and the final base-10 exponent for the value.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
     pub(super) const fn ryu_bounds(&self) -> (BoundedMantissa, i16) {
         let mut exp = ceil_log10_estimate(self.mantissa, self.exponent);
         let q = exp - RyuInt::ACCURATE_DIGITS as i16;
@@ -109,8 +110,8 @@ impl DecomposedFloat {
         let bounded = BoundedMantissa {
             mantissa,
             rounding,
-            hi,
             lo,
+            hi,
         };
         (bounded, exp)
     }
@@ -122,35 +123,35 @@ mod tests {
 
     #[test]
     fn computing_ryu_bounds() {
-        let dec = DecomposedFloat::from_f64(9.56130285232594e198);
+        let dec = DecomposedFloat::from_f64(9.561_302_852_325_94e198);
         let (bounds, exp) = dec.ryu_bounds();
         assert_eq!(exp, 198);
         let short = bounds.shorten();
         assert_eq!(short, 956_130_285_232_594);
 
-        let dec = DecomposedFloat::from_f64(1.1495835137145816e21);
+        let dec = DecomposedFloat::from_f64(1.149_583_513_714_581_6e21);
         let (bounds, exp) = dec.ryu_bounds();
         assert_eq!(exp, 21);
         assert_eq!(
             bounds,
             BoundedMantissa {
-                mantissa: 1149583513714581570,
+                mantissa: 1_149_583_513_714_581_570,
                 rounding: Rounding::RoundedUp,
-                lo: 1149583513714581503,
-                hi: 1149583513714581636,
+                lo: 1_149_583_513_714_581_503,
+                hi: 1_149_583_513_714_581_636,
             }
         );
 
-        let dec = DecomposedFloat::from_f64(9.160789920761692e20);
+        let dec = DecomposedFloat::from_f64(9.160_789_920_761_692e20);
         let (bounds, exp) = dec.ryu_bounds();
         assert_eq!(exp, 20);
         assert_eq!(
             bounds,
             BoundedMantissa {
-                mantissa: 916078992076169150,
+                mantissa: 916_078_992_076_169_150,
                 rounding: Rounding::RoundedDown,
-                lo: 916078992076169084,
-                hi: 916078992076169216,
+                lo: 916_078_992_076_169_084,
+                hi: 916_078_992_076_169_216,
             }
         );
     }

@@ -139,7 +139,7 @@ impl CompileArgsMut<'_> {
             ArgumentInner::UnsignedInt(value) => self.write_u128(value),
             ArgumentInner::F32(value, fmt) => self.write_f32(value, fmt),
             ArgumentInner::F64(value, fmt) => self.write_f64(value, fmt),
-        };
+        }
         if let Some((pad_after, using)) = pad_after {
             let mut count = 0;
             while count < pad_after {

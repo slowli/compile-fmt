@@ -217,6 +217,7 @@ impl BigUint {
     }
 
     /// Divides self by `rhs` rounding down (as with `/` on `u64`). Returns the division remainder.
+    #[allow(clippy::cast_possible_truncation)] // intentional
     pub(super) const fn div_assign(&mut self, rhs: u64) -> u64 {
         assert!(rhs != 0);
         if self.len == 0 {

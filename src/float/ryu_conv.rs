@@ -23,6 +23,7 @@ impl DecomposedFloat {
     ///
     /// We use an integer arithmetic approximation for `ceil(log10(_))` which can undervalue by 1;
     /// i.e., the returned value will contain either `digits` or `digits + 1` decimal digits.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
     const fn to_ryu(self, digits: usize) -> (u64, Rounding, i16) {
         assert!(digits <= RyuInt::ACCURATE_DIGITS);
 
@@ -104,63 +105,63 @@ mod tests {
 
     #[test]
     fn converting_to_ryu() {
-        let dec = DecomposedFloat::from_f64(1.234567e3);
+        let dec = DecomposedFloat::from_f64(1.234_567e3);
         let (rounded, rounding, exp) = dec.to_ryu(17);
         assert_eq!(exp, 3);
-        assert_eq!(rounded, 123456700000000001);
+        assert_eq!(rounded, 123_456_700_000_000_001);
         assert_eq!(rounding, Rounding::RoundedUp);
 
-        let dec = DecomposedFloat::from_f64(9.87654321e-33);
+        let dec = DecomposedFloat::from_f64(9.876_543_21e-33);
         let (rounded, rounding, exp) = dec.to_ryu(17);
         assert_eq!(exp, -32);
-        assert_eq!(rounded, 98765432100000002);
+        assert_eq!(rounded, 98_765_432_100_000_002);
         assert_eq!(rounding, Rounding::RoundedUp);
 
-        let dec = DecomposedFloat::from_f64(8.084069730840134e71);
+        let dec = DecomposedFloat::from_f64(8.084_069_730_840_134e71);
         let (rounded, rounding, exp) = dec.to_ryu(17);
         assert_eq!(exp, 71);
-        assert_eq!(rounded, 808406973084013437);
+        assert_eq!(rounded, 808_406_973_084_013_437);
         assert_eq!(rounding, Rounding::RoundedDown);
 
-        let dec = DecomposedFloat::from_f64(8334639371270.328);
+        let dec = DecomposedFloat::from_f64(8_334_639_371_270.328);
         let (rounded, rounding, exp) = dec.to_ryu(17);
         assert_eq!(exp, 12);
-        assert_eq!(rounded, 833463937127032812);
+        assert_eq!(rounded, 833_463_937_127_032_812);
         assert_eq!(rounding, Rounding::RoundedDown);
 
-        let dec = DecomposedFloat::from_f64(1.5993821910418102e16);
+        let dec = DecomposedFloat::from_f64(1.599_382_191_041_810_2e16);
         let (rounded, rounding, exp) = dec.to_ryu(17);
         assert_eq!(exp, 16);
-        assert_eq!(rounded, 159938219104181020);
+        assert_eq!(rounded, 159_938_219_104_181_020);
         assert_eq!(rounding, Rounding::Exact);
 
-        let dec = DecomposedFloat::from_f64(365908254680066.56);
+        let dec = DecomposedFloat::from_f64(365_908_254_680_066.56);
         let (rounded, rounding, exp) = dec.to_ryu(17);
         assert_eq!(exp, 14);
-        assert_eq!(rounded, 365908254680066562); // The exact mantissa is 3659082546800665625
+        assert_eq!(rounded, 365_908_254_680_066_562); // The exact mantissa is 3659082546800665625
         assert_eq!(rounding, Rounding::RoundedDown);
     }
 
     #[test]
     fn converting_to_ryu_parts() {
-        let dec = DecomposedFloat::from_f64(1.234567e3);
+        let dec = DecomposedFloat::from_f64(1.234_567e3);
         let parts = dec.to_ryu_parts(16);
         assert_eq!(
             parts,
             Parts {
                 is_negative: false,
-                mantissa: 12345670000000000,
+                mantissa: 12_345_670_000_000_000,
                 exponent: 3,
             }
         );
 
-        let dec = DecomposedFloat::from_f64(9.87654321e-33);
+        let dec = DecomposedFloat::from_f64(9.876_543_21e-33);
         let parts = dec.to_ryu_parts(16);
         assert_eq!(
             parts,
             Parts {
                 is_negative: false,
-                mantissa: 98765432100000002,
+                mantissa: 98_765_432_100_000_002,
                 exponent: -33,
             }
         );
@@ -170,7 +171,7 @@ mod tests {
             parts,
             Parts {
                 is_negative: false,
-                mantissa: 98765432100,
+                mantissa: 98_765_432_100,
                 exponent: -33,
             }
         );
@@ -195,7 +196,7 @@ mod tests {
             }
         );
 
-        let dec = DecomposedFloat::from_f64(9.56130285232594e198);
+        let dec = DecomposedFloat::from_f64(9.561_302_852_325_94e198);
         let parts = dec.to_ryu_parts(0);
         assert_eq!(
             parts,
@@ -206,24 +207,24 @@ mod tests {
             }
         );
 
-        let dec = DecomposedFloat::from_f64(-1985972546685468.5);
+        let dec = DecomposedFloat::from_f64(-1_985_972_546_685_468.5);
         let parts = dec.to_ryu_parts(15);
         assert_eq!(
             parts,
             Parts {
                 is_negative: true,
-                mantissa: 1985972546685468,
+                mantissa: 1_985_972_546_685_468,
                 exponent: 15,
             }
         );
 
-        let dec = DecomposedFloat::from_f64(-694740261748500.0);
+        let dec = DecomposedFloat::from_f64(-694_740_261_748_500.0);
         let parts = dec.to_ryu_parts(11);
         assert_eq!(
             parts,
             Parts {
                 is_negative: true,
-                mantissa: 694740261748,
+                mantissa: 694_740_261_748,
                 exponent: 14,
             }
         );
@@ -231,7 +232,7 @@ mod tests {
 
     #[test]
     fn ryu_parts_with_max_mantissa() {
-        let dec = DecomposedFloat::from_f64(-9.964716970612693e145);
+        let dec = DecomposedFloat::from_f64(-9.964_716_970_612_693e145);
         let parts = dec.to_ryu_parts(0);
         assert_eq!(
             parts,

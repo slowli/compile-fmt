@@ -1,3 +1,8 @@
+//! Floating-point formatting benchmarks.
+//!
+//! - `exp_shortest` and `exp_16` groups are roughly on par with `std`.
+//! - `exp_100` is 2-5x faster than `std` (at cost of more stack memory consumed).
+
 use std::hint::black_box;
 
 use compile_fmt::{ArgumentWrapper, CompileArgs, exp};

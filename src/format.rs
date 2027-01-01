@@ -49,7 +49,7 @@ pub(crate) struct Pad {
 }
 
 impl Pad {
-    pub const fn compute_padding(&self, char_count: usize) -> (usize, usize) {
+    pub(crate) const fn compute_padding(&self, char_count: usize) -> (usize, usize) {
         if char_count >= self.width {
             return (0, 0);
         }

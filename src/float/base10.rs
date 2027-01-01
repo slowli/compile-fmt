@@ -233,12 +233,14 @@ mod test {
         value.format_exponential(&mut args.as_mut(), 4);
         assert_eq!(args.as_str(), "1.0000e-5");
 
-        let value = DecomposedFloat::from_f32(9.656187e24).reduced().to_base10();
+        let value = DecomposedFloat::from_f32(9.656_187e24)
+            .reduced()
+            .to_base10();
         let mut args = CompileArgs::<128>::new();
         value.format_exponential(&mut args.as_mut(), 0);
         assert_eq!(args.as_str(), "1e25");
 
-        let value = DecomposedFloat::from_f32(1.1834825e36)
+        let value = DecomposedFloat::from_f32(1.183_482_5e36)
             .reduced()
             .to_base10();
         let mut args = CompileArgs::<128>::new();

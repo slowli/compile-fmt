@@ -2,7 +2,7 @@
 //!
 //! Ulf Adams, Ryu: Fast Float-to-String Conversion, in:
 //! Proceedings of the 39th ACM SIGPLAN Conference on Programming Language Design and Implementation,
-//! pp. 270-282, https://dl.acm.org/doi/epdf/10.1145/3192366.3192369
+//! pp. 270-282, <https://dl.acm.org/doi/epdf/10.1145/3192366.3192369>
 //!
 //! Ryu arithmetic with `u128` precision is used for shortest exponential formatting and exponential formatting
 //! with precision <= 17, while higher precisions use naive big integer arithmetic.
@@ -52,6 +52,7 @@ const fn round<const TIES_TO_EVEN: bool>(value: u64, rounding: Rounding, modulo:
 /// The real value of `ceil(_)` is either this or one greater.
 ///
 /// Largely copied from the standard library.
+#[allow(clippy::cast_possible_truncation)] // doesn't happen
 const fn ceil_log10_estimate(mantissa: u64, exp: i16) -> i16 {
     assert!(mantissa != 0);
 
@@ -59,7 +60,7 @@ const fn ceil_log10_estimate(mantissa: u64, exp: i16) -> i16 {
     let nbits = 64 - (mantissa - 1).leading_zeros() as i64;
     // 1292913986 = floor(2^32 * log_10 2)
     // therefore this always underestimates (or is exact), but not much.
-    (((nbits + exp as i64) * 1292913986) >> 32) as i16
+    (((nbits + exp as i64) * 1_292_913_986) >> 32) as i16
 }
 
 /// Floating point types.
@@ -186,7 +187,7 @@ impl CompileArgsMut<'_> {
             self.write_str_bytes(special.as_bytes());
             return;
         }
-        DecomposedFloat::from_f32(value).format(self, format)
+        DecomposedFloat::from_f32(value).format(self, format);
     }
 
     const fn special_repr(cls: FpCategory, is_negative: bool) -> Option<&'static str> {
@@ -204,7 +205,7 @@ impl CompileArgsMut<'_> {
             self.write_str_bytes(special.as_bytes());
             return;
         }
-        DecomposedFloat::from_f64(value).format(self, format)
+        DecomposedFloat::from_f64(value).format(self, format);
     }
 }
 

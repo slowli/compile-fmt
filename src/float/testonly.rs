@@ -66,7 +66,7 @@ impl BigUint {
         let mut limb_i = 0;
 
         while limb_i < len {
-            let limb = self.digits[limb_i] as u128 + other.digits[limb_i] as u128 + carry;
+            let limb = u128::from(self.digits[limb_i]) + u128::from(other.digits[limb_i]) + carry;
             digits[limb_i] = limb as u64;
             carry = limb >> 64;
             limb_i += 1;
@@ -89,7 +89,7 @@ impl BigUint {
             let to_sub = other.digits[limb_i] + carry;
             let overflow;
             (digits[limb_i], overflow) = self.digits[limb_i].overflowing_sub(to_sub);
-            carry = overflow as u64;
+            carry = overflow.into();
             limb_i += 1;
         }
         assert!(carry == 0, "underflow during subtraction");
@@ -112,10 +112,8 @@ impl BigUint {
 
     pub(super) fn as_u64(&self) -> u64 {
         if cfg!(debug_assertions) {
-            let mut i = 1;
-            while i < LIMB_DECIMAL_DIGITS {
-                debug_assert!(self.digits[i] == 0);
-                i += 1;
+            for &digit in &self.digits[1..] {
+                debug_assert_eq!(digit, 0);
             }
         }
         self.digits[0]
@@ -148,7 +146,7 @@ impl Base10Float {
         let is_min_mantissa = original.is_min_mantissa;
 
         let (minus, plus) = if original.exponent > 0 {
-            debug_assert!(self.exponent == 0); // by construction
+            debug_assert_eq!(self.exponent, 0); // by construction
 
             let mut pow2 = BigUint::new(1);
             if is_min_mantissa {
@@ -175,7 +173,7 @@ impl Base10Float {
         } else {
             // Rescale in-place by 10 for subsequent comparison among mantissas. In case of the min mantissa,
             // we need to scale by 100 instead in order to make the lower bound mantissa integer.
-            debug_assert!(self.exponent == original.exponent);
+            debug_assert_eq!(self.exponent, original.exponent);
 
             if is_min_mantissa {
                 self.mantissa.mul_assign(100);
@@ -252,7 +250,7 @@ impl Base10Float {
             }
             (mantissa, exp_shift)
         };
-        debug_assert!(exp_shift <= i16::MAX as usize);
+
         let exponent = self.exponent + exp_shift as i16;
         Parts {
             is_negative: self.is_negative,

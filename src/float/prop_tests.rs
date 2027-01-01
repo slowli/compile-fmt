@@ -69,7 +69,7 @@ impl FormatFloatingPoint for f32 {
     }
 
     fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat) {
-        args.write_f32(self, fmt)
+        args.write_f32(self, fmt);
     }
 }
 
@@ -79,7 +79,7 @@ impl FormatFloatingPoint for f64 {
     }
 
     fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat) {
-        args.write_f64(self, fmt)
+        args.write_f64(self, fmt);
     }
 }
 
@@ -129,6 +129,7 @@ where
 
 proptest! {
     #[test]
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen
     fn ceil_log10_is_somewhat_accurate(value: f64) {
         if !matches!(value.classify(), FpCategory::Normal | FpCategory::Subnormal) {
             return Ok(());

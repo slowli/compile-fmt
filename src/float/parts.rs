@@ -7,8 +7,8 @@ use crate::CompileArgsMut;
 pub(super) struct Parts {
     pub(super) is_negative: bool,
     pub(super) mantissa: u64,
-    /// The exponent is *normalized*, i.e., the value is equal to mantissa_0 '.' mantissa_1... 'e' exponent,
-    /// where mantissa_i is the i-th decimal digit of `mantissa`.
+    /// The exponent is *normalized*, i.e., the value is equal to `mantissa_0` '.' `mantissa_1`... 'e' `exponent`,
+    /// where `mantissa_i` is the i-th decimal digit of `mantissa`.
     pub(super) exponent: i16,
 }
 

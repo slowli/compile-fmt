@@ -15,6 +15,7 @@ const SMALL_POW5: [u64; MAX_U64_EXP5 + 1] = {
     powers
 };
 
+#[allow(clippy::cast_possible_truncation)] // intentional
 const fn limbs_from_products(lo: u128, mid: u128, hi: u128) -> [u64; 4] {
     let a = lo as u64;
     let (b, overflow) = ((lo >> 64) as u64).overflowing_add(mid as u64);
@@ -72,6 +73,7 @@ impl RyuInt {
         }
     }
 
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
     const fn from_big(big: &BigUint) -> Self {
         if big.len <= 2 {
             return Self {
@@ -91,6 +93,7 @@ impl RyuInt {
         this
     }
 
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen
     const fn from_limbs([a, b, c, d]: [u64; 4]) -> Self {
         const fn get_bit(x: u64, bit: u32) -> bool {
             let mask = 1 << bit;
@@ -184,6 +187,7 @@ impl RyuInt {
     }
 
     /// Computes `5 ** -exp` slowly, by using `BigUint`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
     const fn inv_pow5_slow(exp: usize) -> Self {
         // Find `k` such that `2**k / 5**exp >= 2*128`; `k >= 128 + exp * log2(5)`.
         let k = 128 + ceil_log2_exp5(exp);
@@ -252,6 +256,7 @@ impl RyuInt {
         }
     }
 
+    #[allow(clippy::cast_sign_loss)] // guarded by check
     const fn pow5(exp: i16) -> Self {
         if exp >= 0 {
             Self::pow5_positive(exp as usize)
@@ -262,6 +267,8 @@ impl RyuInt {
 
     /// Rounds towards zero. Returns `None` on overflow, and the value + the most significant truncated digit
     /// (0 = false, 1 = true) otherwise.
+    #[allow(clippy::cast_sign_loss)] // guarded by check
+    #[allow(clippy::cast_possible_truncation)] // intentional
     const fn as_u64(&self) -> Option<(u64, bool)> {
         if self.exp >= 64 {
             None
@@ -313,6 +320,7 @@ impl RyuMultiplier {
     /// to an integer or a half as a result of multiplication, but not exactly equal to it. In this case,
     /// we need to distinguish the cases when the value is exactly an integer (or has 1/2 fractional part),
     /// because it influences behavior on ties.
+    #[allow(clippy::cast_sign_loss)] // guarded by check
     const fn mul_kind(&self, mantissa: u64, exp2: i16) -> FractionKind {
         let mut kind = FractionKind::new(mantissa, self.exp2 + exp2);
         if !matches!(kind, FractionKind::NotIntOrHalf) {
@@ -395,6 +403,7 @@ enum FractionKind {
 
 impl FractionKind {
     /// Computes the kind of `mantissa * 2**exp2` fraction.
+    #[allow(clippy::cast_sign_loss)] // guarded by check
     const fn new(mantissa: u64, exp2: i16) -> Self {
         if exp2 >= 0 {
             return FractionKind::Int;
@@ -481,6 +490,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss
+    )] // doesn't happen
     fn ceil_log2_exp5_is_accurate() {
         for exp in 1..1_000 {
             let expected = (exp as f64 * 5.0_f64.log2()).ceil() as usize;
@@ -503,7 +517,7 @@ mod tests {
 
                 assert!(one.exp <= 0, "exp={exp}: actual={actual:?}, one={one:?}");
                 assert!(one.exp >= -128, "exp={exp}: actual={actual:?}, one={one:?}");
-                let mantissa = ((one.hi as u128) << 64) + one.lo as u128;
+                let mantissa = (u128::from(one.hi) << 64) + u128::from(one.lo);
 
                 let diff = if one.exp == -128 {
                     mantissa.abs_diff(u128::MAX) + 1
@@ -520,7 +534,7 @@ mod tests {
 
     #[test]
     fn rounding_to_half() {
-        let dec = DecomposedFloat::from_f64(-694740261748500.0);
+        let dec = DecomposedFloat::from_f64(-694_740_261_748_500.0);
         let exp10_estimate = 15;
         let q = exp10_estimate - 12;
         let multiplier = RyuMultiplier::new(dec.exponent - q, -q);
@@ -535,7 +549,7 @@ mod tests {
         let value = multiplier
             .mul(dec.mantissa, 0, RoundingMode::Round)
             .unwrap();
-        assert_eq!(value, (694740261748, Rounding::RoundedDown));
+        assert_eq!(value, (694_740_261_748, Rounding::RoundedDown));
     }
 }
 
@@ -547,6 +561,7 @@ mod prop_tests {
 
     proptest! {
         #[test]
+        #[allow(clippy::cast_possible_truncation)] // intentional
         fn combining_bits(bits in bits::u128::ANY, hi_bits in 1_u32..=64) {
             let (lo, hi) = (bits as u64, (bits >> 64) as u64);
             let actual = combine_bits(hi, lo, hi_bits);

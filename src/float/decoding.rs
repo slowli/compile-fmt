@@ -157,7 +157,7 @@ impl DecomposedFloat {
         if precision >= RyuInt::ACCURATE_DIGITS {
             reduced.to_base10().format_exponential(args, precision);
         } else {
-            self.to_ryu_parts(precision).format_exp(args)
+            self.to_ryu_parts(precision).format_exp(args);
         }
     }
 

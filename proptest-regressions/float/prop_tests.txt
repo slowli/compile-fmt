@@ -1,0 +1,24 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6224fc95862f856b6b68cbeee63531f6bd356da690302fd3b6f6038d5b669b38 # shrinks to value = 0.0, precision = Some(1)
+cc da759d9de32cfa723f4ad74c10e720fafb522b38abd510b4284ef3701442e8e6 # shrinks to value = -473.64413
+cc aaca74b3733baa54e7fe546f75276a5086109777966322dd550cdbb63ccecb0a # shrinks to value = 1.40001925e-14
+cc 6e18a2b87cff03a9e112167a628433b2d451d8cfcb0ab27dbd541c98ead07ee7 # shrinks to value = 2.5504650947068237e163
+cc f7e1dc68b75a9f9375ab4470e70b1074521facc6ee3391cc30fb961b86acab2f # shrinks to value = -263605250000000.0, fmt = FloatFormat { inner: Debug }
+cc f1cd56719506960801c3d6ab427d3bd0f8b931286c34deeaf3be8591fa3cea62 # shrinks to value = -3.2844076e-38, fmt = FloatFormat { inner: Exp(Some(0)) }
+cc e243ce553deada67982a10f47414c59703ede7b1fba3b7f212435c0339eee2d4 # shrinks to value = -4.401937164554371e-107, fmt = FloatFormat { inner: Exp(Some(0)) }
+cc e73927020bd23105bbcf5818600676ac464a21eca03a842a50fad4832238ca6b # shrinks to mantissa = 1198033151441696, precision = 18
+cc a58d4323a7484829aed0a4cf637698099b2ccf93471344e2f16aef3bf0a772f1 # shrinks to value = -9.656187e24, precision = 0
+cc ef89934b23f23de54eec304b0269a31160cd14972c0cee652ef35003c0149179 # shrinks to value = -9.737713472159144e173, precision = 0
+cc 899b0b204a086995a03119abac008d435ecb7e3f2494b000ae651f11d59a3cfa # shrinks to mantissa = 198222689290624, precision = 0
+cc 4cb909426b77e92040d450006aa7b4948a3270e9f8bc68edff6bd6a68b1ccf65 # shrinks to value = -1.573450183367295e54, precision = 38
+cc dd4c9f6ead18ab48df78b725017d03b28cd13d4e8648549124c220216b3ae999 # shrinks to value = 1.1834825e36, precision = 19
+cc d4f34e1a1d913c7e6e09f525cca56d1b8d926524f170384c06dbec70417c2fa6 # shrinks to value = -1.637268e26
+cc 4eb270f0794dc95d0e6061a46fd1fbe118e9a0b59972c91db34a2a0764faeec8 # shrinks to value = -9.964716970612693e145, precision = 0
+cc ee9e6c2948198fac7e9ecdbcadad554ba95e1c3d033c7f152860e1c523608bfe # shrinks to value = 9390500.0, precision = 3
+cc b947e8e85a348ad546ff53c08fcd1ab71f6f35e40fd0535be89e21d2a19490e8 # shrinks to value = -694740261748500.0, precision = 11
+cc 4afdf63f591620c0d45e9f0cb75bd88393c80de121128ecfe049ca6accfb5519 # shrinks to value = -200000000.0, fmt = FloatFormat { inner: Exp(None) }

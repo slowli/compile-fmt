@@ -1,6 +1,6 @@
 //! Approximate big integer arithmetic used for shortest exp representation as per Ryu algorithm.
 
-use super::{RoundingMode, RoundingOutcome, biguint::BigUint};
+use super::{Rounding, RoundingMode, biguint::BigUint};
 
 /// Maximum power of 5 that fits into `u64`.
 const MAX_U64_EXP5: usize = 26;
@@ -261,10 +261,7 @@ impl RyuInt {
     }
 
     /// Rounds to nearest and towards infinity on ties. Returns `None` on overflow.
-    pub(super) const fn as_u64(
-        &self,
-        rounding_mode: RoundingMode,
-    ) -> Option<(u64, RoundingOutcome)> {
+    pub(super) const fn as_u64(&self, rounding_mode: RoundingMode) -> Option<(u64, Rounding)> {
         if self.exp >= 64 {
             None
         } else if self.exp >= 0 {
@@ -274,7 +271,7 @@ impl RyuInt {
             let Some(value) = self.lo.checked_shl(self.exp as u32) else {
                 return None;
             };
-            Some((value, RoundingOutcome::Exact))
+            Some((value, Rounding::Exact))
         } else {
             let shift = -self.exp as u32; // > 0
             let mantissa = self.lo as u128 + ((self.hi as u128) << 64);
@@ -295,11 +292,11 @@ impl RyuInt {
                 None
             } else {
                 let rounding = if remainder == 0 {
-                    RoundingOutcome::Exact
+                    Rounding::Exact
                 } else if should_round_up {
-                    RoundingOutcome::RoundedUp
+                    Rounding::RoundedUp
                 } else {
-                    RoundingOutcome::RoundedDown
+                    Rounding::RoundedDown
                 };
                 Some((mantissa as u64, rounding))
             }
@@ -333,7 +330,7 @@ impl RyuMultiplier {
         mantissa: u64,
         exp2: i16,
         mut rounding_mode: RoundingMode,
-    ) -> Option<(u64, RoundingOutcome)> {
+    ) -> Option<(u64, Rounding)> {
         // Check whether the obtained value is an integer.
         let pow5_divides_mantissa = if self.exp5 < 0 {
             let exp5 = (-self.exp5) as usize;
@@ -367,7 +364,7 @@ impl RyuMultiplier {
         }
 
         match value.as_u64(rounding_mode) {
-            Some((value, _)) if is_int => Some((value, RoundingOutcome::Exact)),
+            Some((value, _)) if is_int => Some((value, Rounding::Exact)),
             Some(value_and_rounding) => Some(value_and_rounding),
             None => None,
         }

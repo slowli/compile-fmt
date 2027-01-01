@@ -128,6 +128,21 @@ where
 
 proptest! {
     #[test]
+    fn ceil_log10_is_somewhat_accurate(value: f64) {
+        if !matches!(value.classify(), FpCategory::Normal | FpCategory::Subnormal) {
+            return Ok(());
+        }
+
+        let dec = DecomposedFloat::from_f64(value);
+        let actual = ceil_log10_estimate(dec.mantissa, dec.exponent);
+        let expected = value.abs().log10().ceil() as i16;
+        prop_assert!(
+            actual == expected || actual + 1 == expected,
+            "actual={actual}, expected={expected}"
+        );
+    }
+
+    #[test]
     fn max_shortest_precision_is_correct_for_f32(value: f32) {
         check_shortest_precision(value, f32::MAX_SHORTEST_PRECISION)?;
     }

@@ -5,9 +5,10 @@ use core::{cmp, error::Error, fmt, str::FromStr};
 use proptest::{prelude::TestCaseError, prop_assert, prop_assert_eq};
 
 use super::{
-    BoundedMantissa, DecomposedFloat, Parts, RoundingMode, RoundingOutcome,
+    DecomposedFloat, Parts, Rounding, RoundingMode,
     base10::Base10Float,
     biguint::{BigUint, POW10},
+    bounded::BoundedMantissa,
     round,
     ryu::RyuInt,
 };
@@ -210,7 +211,7 @@ impl Base10Float {
         let mantissa = self.mantissa.as_u64();
 
         let mut lo = lo.as_u64();
-        if matches!(lo_rounding, RoundingOutcome::Exact) && original.mantissa % 2 == 0 {
+        if matches!(lo_rounding, Rounding::Exact) && original.mantissa % 2 == 0 {
             // The low boundary is exact and should be included per IEEE 754. Offset by 1 to arrive
             // at the exclusive boundary.
             lo -= 1;
@@ -219,10 +220,7 @@ impl Base10Float {
         // `hi` can overflow `u64`. In this case, we can use `u64::MAX` since `round(value, digits) < hi`
         // would trivially hold for all LHS values.
         let (mut hi, hi_overflow) = hi.saturate_as_u64();
-        if !hi_overflow
-            && matches!(hi_rounding, RoundingOutcome::Exact)
-            && original.mantissa % 2 == 0
-        {
+        if !hi_overflow && matches!(hi_rounding, Rounding::Exact) && original.mantissa % 2 == 0 {
             hi += 1; // Exclude the exact upper bound
         }
 
@@ -276,8 +274,8 @@ impl BoundedMantissa {
 
         // If we performed any rounding, it overrides the previous one. Otherwise, the previous rounding stays.
         self.rounding = match (self.mantissa * 10).cmp(&old_mantissa) {
-            cmp::Ordering::Less => RoundingOutcome::RoundedDown,
-            cmp::Ordering::Greater => RoundingOutcome::RoundedUp,
+            cmp::Ordering::Less => Rounding::RoundedDown,
+            cmp::Ordering::Greater => Rounding::RoundedUp,
             cmp::Ordering::Equal => self.rounding,
         };
     }

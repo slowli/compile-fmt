@@ -9,6 +9,7 @@ use crate::{
 
 mod base10;
 mod biguint;
+mod bounded;
 mod decoding;
 #[cfg(test)]
 mod prop_tests;
@@ -22,16 +23,12 @@ const fn min(x: usize, y: usize) -> usize {
     if x < y { x } else { y }
 }
 
-const fn round<const TIES_TO_EVEN: bool>(
-    value: u64,
-    rounding: RoundingOutcome,
-    modulo: u64,
-) -> u64 {
+const fn round<const TIES_TO_EVEN: bool>(value: u64, rounding: Rounding, modulo: u64) -> u64 {
     let (output, remainder) = (value / modulo, value % modulo);
     let should_round_up = match rounding {
-        RoundingOutcome::RoundedUp => remainder > modulo / 2,
-        RoundingOutcome::RoundedDown => remainder >= modulo / 2,
-        RoundingOutcome::Exact => {
+        Rounding::RoundedUp => remainder > modulo / 2,
+        Rounding::RoundedDown => remainder >= modulo / 2,
+        Rounding::Exact => {
             if TIES_TO_EVEN {
                 remainder > modulo / 2 || (remainder == modulo / 2 && output % 2 == 1)
             } else {
@@ -40,6 +37,20 @@ const fn round<const TIES_TO_EVEN: bool>(
         }
     };
     output + should_round_up as u64
+}
+
+/// Computes an estimate of `ceil(log10(m * 2**k)) = ceil(log10(m) + k * log10(2))`.
+/// The real value of `ceil(_)` is either this or one greater.
+///
+/// Largely copied from the standard library.
+const fn ceil_log10_estimate(mantissa: u64, exp: i16) -> i16 {
+    assert!(mantissa != 0);
+
+    // 2^(nbits-1) < mant <= 2^nbits if mant > 0
+    let nbits = 64 - (mantissa - 1).leading_zeros() as i64;
+    // 1292913986 = floor(2^32 * log_10 2)
+    // therefore this always underestimates (or is exact), but not much.
+    (((nbits + exp as i64) * 1292913986) >> 32) as i16
 }
 
 /// Floating point types.
@@ -151,7 +162,7 @@ enum RoundingMode {
 
 /// Outcome of the rounding operation in [`BigUint::shr10_assign()`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum RoundingOutcome {
+enum Rounding {
     /// No rounding took place, i.e. no information about the number was lost.
     Exact,
     /// The value was rounded down (towards zero).
@@ -198,16 +209,6 @@ struct DecomposedFloat {
     /// and `1 << 23` for `f32`)?
     is_min_mantissa: bool,
     exponent: i16,
-}
-
-/// Mantissa together with exclusive boundaries on the rounding range of the corresponding floating-point value.
-#[derive(Debug, PartialEq)]
-struct BoundedMantissa {
-    mantissa: u64,
-    /// How was the mantissa rounded to arrive at the `u64` precision?
-    rounding: RoundingOutcome,
-    lo: u64,
-    hi: u64,
 }
 
 /// Derived parts of the formatted representation of a floating-point value.

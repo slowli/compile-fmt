@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use super::{RoundingMode, RoundingOutcome, min};
+use super::{Rounding, RoundingMode, min};
 use crate::{CompileArgs, CompileArgsMut};
 
 /// Number of decimal digits in each [`BigUint`] limb. This is the maximum number of digits guaranteed to fit
@@ -249,9 +249,9 @@ impl BigUint {
         &mut self,
         mut exp: usize,
         rounding_mode: RoundingMode,
-    ) -> RoundingOutcome {
+    ) -> Rounding {
         if exp == 0 {
-            return RoundingOutcome::Exact; // No-op division
+            return Rounding::Exact; // No-op division
         }
 
         // Multiply self by 2 to get the rounding later.
@@ -278,11 +278,11 @@ impl BigUint {
         }
 
         if !is_rounded && !is_rem_geq_half {
-            RoundingOutcome::Exact
+            Rounding::Exact
         } else if should_round_up {
-            RoundingOutcome::RoundedUp
+            Rounding::RoundedUp
         } else {
-            RoundingOutcome::RoundedDown
+            Rounding::RoundedDown
         }
     }
 

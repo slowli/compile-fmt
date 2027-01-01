@@ -17,6 +17,26 @@ fn format_exp_shortest(value: &DecomposedFloat) -> CompileArgs<128> {
 }
 
 #[test]
+fn ceil_log10_is_somewhat_accurate() {
+    let est = ceil_log10_estimate(1 << 52, -52);
+    assert_eq!(est, 0);
+    let est = ceil_log10_estimate(3 << 51, -52); // 1.5
+    assert_eq!(est, 0);
+
+    let dec = DecomposedFloat::from_f64(1.234e3);
+    let est = ceil_log10_estimate(dec.mantissa, dec.exponent);
+    assert_eq!(est, 3);
+
+    let dec = DecomposedFloat::from_f64(9.999e5);
+    let est = ceil_log10_estimate(dec.mantissa, dec.exponent);
+    assert_eq!(est, 6);
+
+    let dec = DecomposedFloat::from_f64(9.999e-15);
+    let est = ceil_log10_estimate(dec.mantissa, dec.exponent);
+    assert_eq!(est, -14);
+}
+
+#[test]
 fn capacity_is_somewhat_correct() {
     let capacity = FloatFormat::DEFAULT.capacity::<f64>(false);
     assert_eq!(capacity, 23); // 17 mantissa digits + '.' + 'e' + 4 exponent digits

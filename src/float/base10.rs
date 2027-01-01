@@ -3,14 +3,14 @@
 use super::biguint::BigUint;
 use crate::{
     CompileArgsMut,
-    float::{DecomposedFloat, RoundingMode, RoundingOutcome},
+    float::{DecomposedFloat, Rounding, RoundingMode},
 };
 
 impl CompileArgsMut<'_> {
     /// Rounds digits that this buffer ends with that start from the specified position.
     /// `rounding` specifies the applied rounding of digits (used when breaking ties).
     /// Returns `true` iff rounding lead to an overflow (e.g., "999" is rounded to "10").
-    const fn round_last_digit(&mut self, start_pos: usize, rounding: RoundingOutcome) -> bool {
+    const fn round_last_digit(&mut self, start_pos: usize, rounding: Rounding) -> bool {
         debug_assert!(start_pos < *self.len);
         if cfg!(debug_assertions) {
             let mut i = start_pos;
@@ -25,9 +25,9 @@ impl CompileArgsMut<'_> {
             true
         } else if last_digit == b'5' {
             match rounding {
-                RoundingOutcome::RoundedUp => false,
-                RoundingOutcome::RoundedDown => true,
-                RoundingOutcome::Exact => {
+                Rounding::RoundedUp => false,
+                Rounding::RoundedDown => true,
+                Rounding::Exact => {
                     let penultimate_digit = self.buffer[*self.len - 2];
                     penultimate_digit & 1 == 1 // oddity of ASCII digit char is the same as the oddity of the corresponding digit
                 }
@@ -79,10 +79,10 @@ impl Base10Float {
     /// Value after rounding may contain +1 decimal digit!
     /// Returns the exponent shift.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
-    pub(super) const fn round(&mut self, precision: usize) -> (usize, RoundingOutcome) {
+    pub(super) const fn round(&mut self, precision: usize) -> (usize, Rounding) {
         let digit_count = self.mantissa.floor_digit_count();
         let mut exp_shift = 0;
-        let mut rounding = RoundingOutcome::Exact;
+        let mut rounding = Rounding::Exact;
 
         // Example: 12345e-7 -> 123e-5
         if digit_count > precision {
@@ -175,11 +175,7 @@ mod test {
 
     #[test]
     fn rounding_written_digits() {
-        let all_roundings = [
-            RoundingOutcome::Exact,
-            RoundingOutcome::Exact,
-            RoundingOutcome::RoundedDown,
-        ];
+        let all_roundings = [Rounding::Exact, Rounding::Exact, Rounding::RoundedDown];
 
         for rounding in all_roundings {
             let mut args = CompileArgs::<128>::new();
@@ -195,7 +191,7 @@ mod test {
             assert_eq!(args.as_str(), "98765432");
         }
 
-        for rounding in [RoundingOutcome::Exact, RoundingOutcome::RoundedDown] {
+        for rounding in [Rounding::Exact, Rounding::RoundedDown] {
             let mut args = CompileArgs::<128>::new();
             args.as_mut().write_str_bytes(b"5555");
             args.as_mut().round_last_digit(0, rounding);
@@ -203,11 +199,10 @@ mod test {
         }
         let mut args = CompileArgs::<128>::new();
         args.as_mut().write_str_bytes(b"5555");
-        args.as_mut()
-            .round_last_digit(0, RoundingOutcome::RoundedUp);
+        args.as_mut().round_last_digit(0, Rounding::RoundedUp);
         assert_eq!(args.as_str(), "555");
 
-        for rounding in [RoundingOutcome::Exact, RoundingOutcome::RoundedUp] {
+        for rounding in [Rounding::Exact, Rounding::RoundedUp] {
             let mut args = CompileArgs::<128>::new();
             args.as_mut().write_str_bytes(b"5585");
             args.as_mut().round_last_digit(0, rounding);
@@ -216,15 +211,12 @@ mod test {
 
         let mut args = CompileArgs::<128>::new();
         args.as_mut().write_str_bytes(b"5585");
-        args.as_mut()
-            .round_last_digit(0, RoundingOutcome::RoundedDown);
+        args.as_mut().round_last_digit(0, Rounding::RoundedDown);
         assert_eq!(args.as_str(), "559");
 
         let mut args = CompileArgs::<128>::new();
         args.as_mut().write_str_bytes(b"999");
-        let overflow = args
-            .as_mut()
-            .round_last_digit(0, RoundingOutcome::RoundedDown);
+        let overflow = args.as_mut().round_last_digit(0, Rounding::RoundedDown);
         assert!(overflow);
         assert_eq!(args.as_str(), "10");
     }
@@ -267,25 +259,25 @@ mod test {
             let mut shifted = base10.mantissa;
             let rounding = shifted.div_pow10_assign(5, RoundingMode::Round);
             assert_eq_str(&shifted, "123456788999999989009381806681631132960319519043");
-            assert_eq!(rounding, RoundingOutcome::RoundedUp);
+            assert_eq!(rounding, Rounding::RoundedUp);
         }
         {
             let mut shifted = base10.mantissa;
             let rounding = shifted.div_pow10_assign(8, RoundingMode::Round);
             assert_eq_str(&shifted, "123456788999999989009381806681631132960319519");
-            assert_eq!(rounding, RoundingOutcome::RoundedDown);
+            assert_eq!(rounding, Rounding::RoundedDown);
         }
         {
             let mut shifted = base10.mantissa;
             let rounding = shifted.div_pow10_assign(23, RoundingMode::Round);
             assert_eq_str(&shifted, "123456788999999989009381806682");
-            assert_eq!(rounding, RoundingOutcome::RoundedUp);
+            assert_eq!(rounding, Rounding::RoundedUp);
         }
         {
             let mut shifted = base10.mantissa;
             let rounding = shifted.div_pow10_assign(2 * LIMB_DECIMAL_DIGITS, RoundingMode::Round);
             assert_eq_str(&shifted, "123456789000000");
-            assert_eq!(rounding, RoundingOutcome::RoundedUp);
+            assert_eq!(rounding, Rounding::RoundedUp);
         }
     }
 

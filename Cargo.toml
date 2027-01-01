@@ -25,6 +25,10 @@ harness = false
 [lints]
 workspace = true
 
+[workspace]
+members = [".", "fuzz"]
+resolver = "3"
+
 [workspace.lints.rust]
 missing_docs = "warn"
 missing_debug_implementations = "warn"

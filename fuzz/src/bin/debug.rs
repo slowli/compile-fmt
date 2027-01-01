@@ -10,7 +10,7 @@
 
 use std::{env, fs, panic};
 
-use compile_fmt_fuzz::fuzz;
+use compile_fmt_fuzz::Input;
 
 fn main() {
     let dir = env::args()
@@ -29,19 +29,28 @@ fn main() {
             continue; // text file, not a failing input
         }
         let meta = entry.metadata().unwrap_or_else(|err| {
-            panic!("Failed reading metadata for `{path:?}`: {err}");
+            panic!("Failed reading metadata for `{}`: {err}", path.display());
         });
         if !meta.is_file() {
             continue;
         }
 
-        println!("Reading file `{path:?}`...");
+        println!("Reading file `{}`...", path.display());
         let data = fs::read(&path).unwrap_or_else(|err| {
-            panic!("Failed reading file `{path:?}`: {err}");
+            panic!("Failed reading file `{}`: {err}", path.display());
         });
-        println!("Read `{path:?}`: {} B", data.len());
-        if panic::catch_unwind(move || fuzz(&data, true)).is_err() {
-            println!("Input `{path:?}` panicked; relevant data should be printed above");
+        println!("Read `{}`: {} B", path.display(), data.len());
+
+        let test_fn = move || {
+            let mut data = arbitrary::Unstructured::new(&data);
+            let input: Input = data.arbitrary().expect("invalid input data");
+            input.test(true);
+        };
+        if panic::catch_unwind(test_fn).is_err() {
+            println!(
+                "Input `{}` panicked; relevant data should be printed above",
+                path.display()
+            );
         }
     }
 }

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use arbitrary::{Arbitrary, Unstructured};
+use arbitrary::Arbitrary;
 use compile_fmt::{ArgumentWrapper, CompileArgs};
 
 const MAX_PRECISION: usize = 1_024;
@@ -72,14 +72,24 @@ impl Format {
     }
 }
 
+/// Fuzz input.
 #[derive(Debug, Arbitrary)]
-struct Input {
+pub struct Input {
     value: Value,
     format: Format,
 }
 
 impl Input {
-    pub fn test(&self) {
+    /// Tests that `std` and `compile-fmt` formatting of floating-point numbers match exactly.
+    ///
+    /// # Panics
+    ///
+    /// Panics if outputs produced by `std` and `compile-fmt` are not identical.
+    pub fn test(&self, print: bool) {
+        if print {
+            println!("Input: {self:?}");
+        }
+
         let &Self { value, mut format } = self;
         format.normalize();
 
@@ -90,15 +100,5 @@ impl Input {
             expected,
             "value={value:?}, format={format:?}"
         );
-    }
-}
-
-pub fn fuzz(input: &[u8], print_input: bool) {
-    let mut input = Unstructured::new(input);
-    if let Ok(input) = input.arbitrary::<Input>() {
-        if print_input {
-            println!("Input: {input:?}");
-        }
-        input.test();
     }
 }

@@ -1,5 +1,7 @@
-use compile_fmt_fuzz::fuzz;
+//! AFL harness.
+
+use compile_fmt_fuzz::Input;
 
 fn main() {
-    afl::fuzz!(|data: &[u8]| fuzz(data, false));
+    afl::fuzz!(|input: Input| input.test(false));
 }

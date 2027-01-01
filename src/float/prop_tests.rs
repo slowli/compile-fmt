@@ -5,8 +5,7 @@ use core::{error::Error, fmt, str::FromStr};
 use proptest::{option, prelude::*};
 
 use super::{
-    decoding::check_range,
-    tests::{check_repr, subnormal},
+    testonly::{check_range, check_repr, subnormal},
     *,
 };
 use crate::CompileArgs;

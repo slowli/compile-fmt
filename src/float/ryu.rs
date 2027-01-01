@@ -1,6 +1,6 @@
 //! Approximate big integer arithmetic used for shortest exp representation as per Ryu algorithm.
 
-use super::{RoundingOutcome, biguint::BigUint};
+use super::{RoundingMode, RoundingOutcome, biguint::BigUint};
 
 /// Maximum power of 5 that fits into `u64`.
 const MAX_U64_EXP5: usize = 26;
@@ -142,7 +142,7 @@ impl RyuInt {
         }
     }
 
-    const fn mul(&self, other: &Self) -> Self {
+    pub(super) const fn mul(&self, other: &Self) -> Self {
         let lo = self.lo as u128 * other.lo as u128;
         let mid1 = self.lo as u128 * other.hi as u128;
         let mid2 = self.hi as u128 * other.lo as u128;
@@ -156,7 +156,7 @@ impl RyuInt {
     }
 
     /// Returns `5 ** exp`.
-    const fn pow5(exp: usize) -> Self {
+    const fn pow5_positive(exp: usize) -> Self {
         const POW5_16: RyuInt = RyuInt::new(SMALL_POW5[15] * 5);
         const POW5_32: RyuInt = POW5_16.mul(&POW5_16);
         const POW5_64: RyuInt = POW5_32.mul(&POW5_32);
@@ -252,16 +252,19 @@ impl RyuInt {
         }
     }
 
-    pub(super) const fn mul_pow5(&self, exp: i16) -> Self {
+    const fn pow5(exp: i16) -> Self {
         if exp >= 0 {
-            self.mul(&Self::pow5(exp as usize))
+            Self::pow5_positive(exp as usize)
         } else {
-            self.mul(&Self::inv_pow5((-exp) as usize))
+            Self::inv_pow5((-exp) as usize)
         }
     }
 
     /// Rounds to nearest and towards infinity on ties. Returns `None` on overflow.
-    pub(super) const fn as_u64(&self) -> Option<(u64, RoundingOutcome)> {
+    pub(super) const fn as_u64(
+        &self,
+        rounding_mode: RoundingMode,
+    ) -> Option<(u64, RoundingOutcome)> {
         if self.exp >= 64 {
             None
         } else if self.exp >= 0 {
@@ -281,7 +284,11 @@ impl RyuInt {
             let half = 1_u128 << (shift - 1);
 
             let mut mantissa = mantissa >> shift;
-            let should_round_up = remainder > half || (remainder == half && mantissa % 2 == 1);
+            let should_round_up = match rounding_mode {
+                RoundingMode::Floor => false,
+                RoundingMode::Ceil => remainder != 0,
+                RoundingMode::Round => remainder > half || (remainder == half && mantissa % 2 == 1),
+            };
             mantissa += should_round_up as u128;
 
             if mantissa > u64::MAX as u128 {
@@ -296,6 +303,73 @@ impl RyuInt {
                 };
                 Some((mantissa as u64, rounding))
             }
+        }
+    }
+}
+
+/// `2 ** exp2 * 5 ** exp5`, with exponents retained.
+#[derive(Debug)]
+pub(super) struct RyuMultiplier {
+    value: RyuInt,
+    exp2: i16,
+    exp5: i16,
+}
+
+impl RyuMultiplier {
+    pub(super) const fn new(exp2: i16, exp5: i16) -> Self {
+        Self {
+            value: RyuInt::pow5(exp5).mul_pow2(exp2),
+            exp2,
+            exp5,
+        }
+    }
+
+    /// Multiplies `self` by `mantissa * 2 ** exp2` and then rounds the obtained value to an integer.
+    /// `exp2` is in `-2..=0`.
+    ///
+    /// Returns `None` on overflow, i.e. if the multiplication result doesn't fit into `u64` after rounding.
+    pub(super) const fn mul(
+        &self,
+        mantissa: u64,
+        exp2: i16,
+        mut rounding_mode: RoundingMode,
+    ) -> Option<(u64, RoundingOutcome)> {
+        // Check whether the obtained value is an integer.
+        let pow5_divides_mantissa = if self.exp5 < 0 {
+            let exp5 = (-self.exp5) as usize;
+            if exp5 < SMALL_POW5.len() {
+                mantissa % SMALL_POW5[exp5] == 0
+            } else {
+                false // `5 ** exp5` is too large, thus it cannot divide `mantissa`
+            }
+        } else {
+            true
+        };
+
+        let total_exp2 = self.exp2 + exp2;
+        let pow2_divides_mantissa = if total_exp2 < 0 {
+            let exp2 = (-total_exp2) as usize;
+            if exp2 <= 63 {
+                let remainder_mask = (1_u64 << exp2) - 1;
+                mantissa & remainder_mask == 0
+            } else {
+                false // `2 ** exp2` is too large
+            }
+        } else {
+            true
+        };
+        let is_int = pow5_divides_mantissa && pow2_divides_mantissa;
+
+        let value = self.value.mul(&RyuInt::new(mantissa)).mul_pow2(exp2);
+        if is_int {
+            // Prevent incorrectly flooring or ceiling away from the real value.
+            rounding_mode = RoundingMode::Round;
+        }
+
+        match value.as_u64(rounding_mode) {
+            Some((value, _)) if is_int => Some((value, RoundingOutcome::Exact)),
+            Some(value_and_rounding) => Some(value_and_rounding),
+            None => None,
         }
     }
 }
@@ -344,7 +418,7 @@ mod tests {
     #[test]
     fn powers_of_5_fast() {
         for exp5 in 1..512 {
-            let actual = RyuInt::pow5(exp5);
+            let actual = RyuInt::pow5_positive(exp5);
             let mut big = BigUint::new(1);
             big.mul_pow5(exp5);
             let expected = RyuInt::from_big(&big);
@@ -374,7 +448,7 @@ mod tests {
             println!("Testing {name}");
             for exp in 1..512 {
                 let actual = pow(exp);
-                let one = actual.mul(&RyuInt::pow5(exp));
+                let one = actual.mul(&RyuInt::pow5_positive(exp));
 
                 assert!(one.exp <= 0, "exp={exp}: actual={actual:?}, one={one:?}");
                 assert!(one.exp >= -128, "exp={exp}: actual={actual:?}, one={one:?}");

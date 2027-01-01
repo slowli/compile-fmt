@@ -1,8 +1,8 @@
-use core::{error::Error, fmt, str::FromStr};
-
-use proptest::prelude::*;
-
-use super::{biguint::POW10, decoding::check_range, *};
+use super::{
+    biguint::POW10,
+    testonly::{check_range, check_repr, subnormal},
+    *,
+};
 use crate::CompileArgs;
 
 fn format_exp(value: &DecomposedFloat, precision: usize) -> CompileArgs<128> {
@@ -175,13 +175,6 @@ fn shortest_exponential_format_f32() {
     assert_eq!(args.as_str(), "1.8749795e-30");
 }
 
-pub(super) fn subnormal(mantissa: u64) -> f64 {
-    assert!(mantissa > 0 && mantissa < 1 << 52);
-    let value = f64::from_bits(mantissa);
-    assert!(value.is_subnormal());
-    value
-}
-
 #[test]
 fn shortest_exp_format_for_subnormals() {
     for mantissa in 1..=10_000 {
@@ -258,27 +251,6 @@ fn shortest_exp_format_corner_cases() {
     let value = DecomposedFloat::from_f64(value);
     let args = format_exp_shortest(&value);
     assert_eq!(args.as_str(), "-1.4377014141938206e16");
-}
-
-pub(super) fn check_repr<T>(value: T, actual: &str) -> Result<(), TestCaseError>
-where
-    T: fmt::Debug + fmt::LowerExp + FromStr<Err: Error> + PartialEq,
-{
-    let expected = format!("{value:e}");
-    if actual != expected {
-        println!("Found divergence from Rust: {expected} / {actual}");
-
-        let (_, act_exp) = actual.split_once('e').unwrap();
-        let (_, exp_exp) = expected.split_once('e').unwrap();
-        prop_assert_eq!(act_exp, exp_exp);
-        // The found representation must be shortest, i.e. have the same number of digits
-        // as the standard one.
-        prop_assert_eq!(actual.len(), expected.len());
-        // Check that the found representation round-trips correctly to `value`
-        // (which the main criteria of its correctness).
-        prop_assert_eq!(value, actual.parse::<T>()?, "{}", actual);
-    }
-    Ok(())
 }
 
 #[test]

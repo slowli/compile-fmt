@@ -2,7 +2,7 @@
 
 use core::num::FpCategory;
 
-use self::decoding::DecomposedFloat;
+use self::biguint::BigUint;
 use crate::{
     CompileArgsMut,
     format::{ConstDefault, FormatArgument},
@@ -14,11 +14,9 @@ mod decoding;
 mod prop_tests;
 mod ryu;
 #[cfg(test)]
+mod testonly;
+#[cfg(test)]
 mod tests;
-
-// FIXME: can scale numbers by 10**q for efficiency gain. Need to efficiently compute `m * 5**a / 2**b`
-//   and `m * 2**a / 5**b`. Further, we only need `u128` precision (Ryu paper). As-is, the approach is ~10-50x slower than `std` for `{:e}` formatting,
-//   but is up to 5x (!) faster for ridiculous precisions like `{:.100e}`.
 
 const fn max(x: usize, y: usize) -> usize {
     if x > y { x } else { y }
@@ -52,6 +50,26 @@ const fn digit_count(x: u64) -> usize {
         1_000_000_000_000_000_000..=9_999_999_999_999_999_999 => 19,
         _ => 20,
     }
+}
+
+const fn round<const TIES_TO_EVEN: bool>(
+    value: u64,
+    rounding: RoundingOutcome,
+    modulo: u64,
+) -> u64 {
+    let (output, remainder) = (value / modulo, value % modulo);
+    let should_round_up = match rounding {
+        RoundingOutcome::RoundedUp => remainder > modulo / 2,
+        RoundingOutcome::RoundedDown => remainder >= modulo / 2,
+        RoundingOutcome::Exact => {
+            if TIES_TO_EVEN {
+                remainder > modulo / 2 || (remainder == modulo / 2 && output % 2 == 1)
+            } else {
+                remainder >= modulo / 2
+            }
+        }
+    };
+    output + should_round_up as u64
 }
 
 /// Floating point types.
@@ -198,4 +216,44 @@ impl CompileArgsMut<'_> {
         }
         DecomposedFloat::from_f64(value).format(self, format)
     }
+}
+
+/// Parsed representation of a number: `(-1)^sign * mantissa * 2**exponent`. We use the same type for
+/// `f32` and `f64` for simplicity (`f32` mantissas could fit into `u32`).
+#[derive(Debug, Clone, Copy)]
+struct DecomposedFloat {
+    is_negative: bool,
+    mantissa: u64,
+    /// Does `mantissa` has the lowest possible value for normal values (i.e., `1 << 52` for `f64`
+    /// and `1 << 23` for `f32`)?
+    is_min_mantissa: bool,
+    exponent: i16,
+}
+
+/// Lossless base10 presentation of a floating-point value: `(-1)^sign * mantissa * 10**exponent`.
+#[derive(Debug, Clone)]
+struct Base10Float {
+    is_negative: bool,
+    mantissa: BigUint,
+    exponent: i16,
+}
+
+/// Mantissa together with exclusive boundaries on the rounding range of the corresponding floating-point value.
+#[derive(Debug, PartialEq)]
+struct BoundedMantissa {
+    mantissa: u64,
+    /// How was the mantissa rounded to arrive at the `u64` precision?
+    rounding: RoundingOutcome,
+    lo: u64,
+    hi: u64,
+}
+
+/// Derived parts of the formatted representation of a floating-point value.
+#[derive(Debug, PartialEq)]
+struct Parts {
+    is_negative: bool,
+    mantissa: u64,
+    /// The exponent is *normalized*, i.e., the value is equal to mantissa_0 '.' mantissa_1... 'e' exponent,
+    /// where mantissa_i is the i-th decimal digit of `mantissa`.
+    exponent: i16,
 }

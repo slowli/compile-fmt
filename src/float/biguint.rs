@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use super::{RoundingOutcome, max, min};
+use super::{RoundingMode, RoundingOutcome, max, min};
 use crate::{CompileArgs, CompileArgsMut};
 
 /// Number of decimal digits in each [`BigUint`] limb. This is the maximum number of digits guaranteed to fit
@@ -335,7 +335,11 @@ impl BigUint {
     }
 
     /// Divides self by `10 ** exp`.
-    pub(super) const fn div_pow10_assign(&mut self, mut exp: usize) -> RoundingOutcome {
+    pub(super) const fn div_pow10_assign(
+        &mut self,
+        mut exp: usize,
+        rounding_mode: RoundingMode,
+    ) -> RoundingOutcome {
         if exp == 0 {
             return RoundingOutcome::Exact; // No-op division
         }
@@ -353,22 +357,22 @@ impl BigUint {
 
         let is_rem_geq_half = self.is_odd();
         self.div_pow2(1);
-        match (is_rem_geq_half, is_rounded) {
-            (false, false) => RoundingOutcome::Exact,
-            (false, true) => RoundingOutcome::RoundedDown,
-            (true, false) => {
-                // The remainder is an exact half; apply "ties to even" logic.
-                if self.is_odd() {
-                    self.add_assign(1);
-                    RoundingOutcome::RoundedUp
-                } else {
-                    RoundingOutcome::RoundedDown
-                }
-            }
-            (true, true) => {
-                self.add_assign(1);
-                RoundingOutcome::RoundedUp
-            }
+
+        let should_round_up = match rounding_mode {
+            RoundingMode::Floor => false,
+            RoundingMode::Ceil => is_rounded || is_rem_geq_half,
+            RoundingMode::Round => is_rem_geq_half && (is_rounded || self.is_odd()),
+        };
+        if should_round_up {
+            self.add_assign(1);
+        }
+
+        if !is_rounded && !is_rem_geq_half {
+            RoundingOutcome::Exact
+        } else if should_round_up {
+            RoundingOutcome::RoundedUp
+        } else {
+            RoundingOutcome::RoundedDown
         }
     }
 

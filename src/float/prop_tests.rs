@@ -100,7 +100,8 @@ where
         let acceptable_overhead = if precision.is_some() {
             T::MAX_EXP_LEN - 2 // The only room for error is the number of digits in the exponent (e-308 vs e0)
         } else {
-            T::MAX_SHORTEST_PRECISION + T::MAX_EXP_LEN - 2 // Worst case: 1 vs max mantissa digits + the diff in exp digits above
+            // Worst case: 1 vs max mantissa digits (+ decimal dot) + the diff in exp digits above
+            T::MAX_SHORTEST_PRECISION + 1 + T::MAX_EXP_LEN - 2
         };
         prop_assert!(
             estimated_len - real_len <= acceptable_overhead,

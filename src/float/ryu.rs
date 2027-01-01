@@ -260,8 +260,9 @@ impl RyuInt {
         }
     }
 
-    /// Rounds to nearest and towards infinity on ties. Returns `None` on overflow.
-    pub(super) const fn as_u64(&self, rounding_mode: RoundingMode) -> Option<(u64, Rounding)> {
+    /// Rounds towards zero. Returns `None` on overflow, and the value + the most significant truncated digit
+    /// (0 = false, 1 = true) otherwise.
+    const fn as_u64(&self) -> Option<(u64, bool)> {
         if self.exp >= 64 {
             None
         } else if self.exp >= 0 {
@@ -271,34 +272,19 @@ impl RyuInt {
             let Some(value) = self.lo.checked_shl(self.exp as u32) else {
                 return None;
             };
-            Some((value, Rounding::Exact))
+            Some((value, false))
         } else {
             let shift = -self.exp as u32; // > 0
             let mantissa = self.lo as u128 + ((self.hi as u128) << 64);
 
-            let remainder_mask = (1_u128 << shift) - 1;
-            let remainder = mantissa & remainder_mask;
             let half = 1_u128 << (shift - 1);
-
-            let mut mantissa = mantissa >> shift;
-            let should_round_up = match rounding_mode {
-                RoundingMode::Floor => false,
-                RoundingMode::Ceil => remainder != 0,
-                RoundingMode::Round => remainder > half || (remainder == half && mantissa % 2 == 1),
-            };
-            mantissa += should_round_up as u128;
+            let is_geq_half = mantissa & half != 0;
+            let mantissa = mantissa >> shift;
 
             if mantissa > u64::MAX as u128 {
                 None
             } else {
-                let rounding = if remainder == 0 {
-                    Rounding::Exact
-                } else if should_round_up {
-                    Rounding::RoundedUp
-                } else {
-                    Rounding::RoundedDown
-                };
-                Some((mantissa as u64, rounding))
+                Some((mantissa as u64, is_geq_half))
             }
         }
     }
@@ -321,6 +307,34 @@ impl RyuMultiplier {
         }
     }
 
+    /// Computes the kind of a result of multiplying `self` by `mantissa * 2 ** exp2`.
+    ///
+    /// We need this because of lossy multiplication arithmetic. We might obtain a value very close
+    /// to an integer or a half as a result of multiplication, but not exactly equal to it. In this case,
+    /// we need to distinguish the cases when the value is exactly an integer (or has 1/2 fractional part),
+    /// because it influences behavior on ties.
+    const fn mul_kind(&self, mantissa: u64, exp2: i16) -> FractionKind {
+        let mut kind = FractionKind::new(mantissa, self.exp2 + exp2);
+        if !matches!(kind, FractionKind::NotIntOrHalf) {
+            let pow5_divides_mantissa = if self.exp5 < 0 {
+                let exp5 = (-self.exp5) as usize;
+                if exp5 < SMALL_POW5.len() {
+                    mantissa % SMALL_POW5[exp5] == 0
+                } else {
+                    false // `5 ** exp5` is too large, thus it cannot divide `mantissa`
+                }
+            } else {
+                true
+            };
+
+            if !pow5_divides_mantissa {
+                kind = FractionKind::NotIntOrHalf;
+            }
+            // Else, the result is retained.
+        }
+        kind
+    }
+
     /// Multiplies `self` by `mantissa * 2 ** exp2` and then rounds the obtained value to an integer.
     /// `exp2` is in `-2..=0`.
     ///
@@ -329,44 +343,83 @@ impl RyuMultiplier {
         &self,
         mantissa: u64,
         exp2: i16,
-        mut rounding_mode: RoundingMode,
+        rounding_mode: RoundingMode,
     ) -> Option<(u64, Rounding)> {
-        // Check whether the obtained value is an integer.
-        let pow5_divides_mantissa = if self.exp5 < 0 {
-            let exp5 = (-self.exp5) as usize;
-            if exp5 < SMALL_POW5.len() {
-                mantissa % SMALL_POW5[exp5] == 0
-            } else {
-                false // `5 ** exp5` is too large, thus it cannot divide `mantissa`
-            }
-        } else {
-            true
-        };
-
-        let total_exp2 = self.exp2 + exp2;
-        let pow2_divides_mantissa = if total_exp2 < 0 {
-            let exp2 = (-total_exp2) as usize;
-            if exp2 <= 63 {
-                let remainder_mask = (1_u64 << exp2) - 1;
-                mantissa & remainder_mask == 0
-            } else {
-                false // `2 ** exp2` is too large
-            }
-        } else {
-            true
-        };
-        let is_int = pow5_divides_mantissa && pow2_divides_mantissa;
-
+        let result_kind = self.mul_kind(mantissa, exp2);
         let value = self.value.mul(&RyuInt::new(mantissa)).mul_pow2(exp2);
-        if is_int {
-            // Prevent incorrectly flooring or ceiling away from the real value.
-            rounding_mode = RoundingMode::Round;
+        let Some((value, is_geq_half)) = value.as_u64() else {
+            return None;
+        };
+
+        let should_round_up = match result_kind {
+            FractionKind::Int => {
+                let value = value + is_geq_half as u64;
+                return Some((value, Rounding::Exact));
+            }
+            FractionKind::Half => {
+                // This is the only case when "ties to even" may be triggered
+                match rounding_mode {
+                    RoundingMode::Floor => false,
+                    RoundingMode::Ceil => true,
+                    RoundingMode::Round => value % 2 == 1,
+                }
+            }
+            FractionKind::NotIntOrHalf => {
+                match rounding_mode {
+                    RoundingMode::Floor => false,
+                    RoundingMode::Ceil => true, // value is not an int
+                    RoundingMode::Round => is_geq_half, // no tie, so `is_geq_half` means `{value} > 0.5`.
+                }
+            }
+        };
+        let value = value + should_round_up as u64;
+        let rounding = if should_round_up {
+            Rounding::RoundedUp
+        } else {
+            Rounding::RoundedDown
+        };
+        Some((value, rounding))
+    }
+}
+
+/// Fraction kind used in the rounding logic.
+#[derive(Debug, PartialEq)]
+enum FractionKind {
+    /// The fraction is an integer.
+    Int,
+    /// The fraction has a half fractional part (e.g., 5/2).
+    Half,
+    /// The fraction is neither an integer nor has a half fractional part.
+    NotIntOrHalf,
+}
+
+impl FractionKind {
+    /// Computes the kind of `mantissa * 2**exp2` fraction.
+    const fn new(mantissa: u64, exp2: i16) -> Self {
+        if exp2 >= 0 {
+            return FractionKind::Int;
         }
 
-        match value.as_u64(rounding_mode) {
-            Some((value, _)) if is_int => Some((value, Rounding::Exact)),
-            Some(value_and_rounding) => Some(value_and_rounding),
-            None => None,
+        let exp2 = (-exp2) as usize; // > 0
+        if exp2 <= 63 {
+            let remainder_mask = (1_u64 << exp2) - 1;
+            let remainder = mantissa & remainder_mask;
+            if remainder == 0 {
+                FractionKind::Int
+            } else if remainder == 1_u64 << (exp2 - 1) {
+                FractionKind::Half
+            } else {
+                FractionKind::NotIntOrHalf
+            }
+        } else if exp2 == 64 {
+            // Can only get a half
+            if mantissa == 1_u64 << 63 {
+                FractionKind::Half
+            } else {
+                FractionKind::NotIntOrHalf
+            }
+        } else {
+            FractionKind::NotIntOrHalf // `2 ** exp2` is too large
         }
     }
 }
@@ -374,6 +427,7 @@ impl RyuMultiplier {
 #[cfg(test)]
 mod tests {
     use super::{super::biguint::BigUint, *};
+    use crate::float::DecomposedFloat;
 
     #[test]
     fn combining_bits() {
@@ -462,6 +516,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rounding_to_half() {
+        let dec = DecomposedFloat::from_f64(-694740261748500.0);
+        let exp10_estimate = 15;
+        let q = exp10_estimate - 12;
+        let multiplier = RyuMultiplier::new(dec.exponent - q, -q);
+        assert_eq!(multiplier.exp2, -6);
+        assert_eq!(multiplier.exp5, -3);
+
+        let div_res = FractionKind::new(dec.mantissa, multiplier.exp2);
+        assert_eq!(div_res, FractionKind::Half);
+        let div_res = multiplier.mul_kind(dec.mantissa, 0);
+        assert_eq!(div_res, FractionKind::Half);
+
+        let value = multiplier
+            .mul(dec.mantissa, 0, RoundingMode::Round)
+            .unwrap();
+        assert_eq!(value, (694740261748, Rounding::RoundedDown));
     }
 }
 

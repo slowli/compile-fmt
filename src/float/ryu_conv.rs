@@ -216,6 +216,17 @@ mod tests {
                 exponent: 15,
             }
         );
+
+        let dec = DecomposedFloat::from_f64(-694740261748500.0);
+        let parts = dec.to_ryu_parts(11);
+        assert_eq!(
+            parts,
+            Parts {
+                is_negative: true,
+                mantissa: 694740261748,
+                exponent: 14,
+            }
+        );
     }
 
     #[test]

@@ -65,6 +65,8 @@ jobs:
         with:
           crate: cargo-afl
           version: "=0.19.2" # Must *exactly* match the `afl` crate version
+      - name: Build AFL executable
+        run: cargo afl config --build
 
       - name: Format
         run: cargo fmt --all -- --check --config imports_granularity=Crate --config group_imports=StdExternalCrate
@@ -87,12 +89,14 @@ jobs:
 
       - name: Run fuzzer for a bit
         run: |
+          AFL_NO_UI=1 \
+          AFL_QUIET=1 \
           AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
           cargo afl fuzz -i fuzz/in -o fuzz/out -V 60 target/release/compile-fmt-fuzz
 
       - name: Fail if the fuzzer found a crash or aborted
         run: |
-          if [ -d fuzz/out/default/crashes ]; then
+          if [ -n "$(ls fuzz/out/default/crashes 2>/dev/null)" ]; then
             cargo run -p compile-fmt-fuzz --bin debug -- fuzz/out/default/crashes
             exit 1
           fi

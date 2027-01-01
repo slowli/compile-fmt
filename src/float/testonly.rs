@@ -5,10 +5,11 @@ use core::{cmp, error::Error, fmt, str::FromStr};
 use proptest::{prelude::TestCaseError, prop_assert, prop_assert_eq};
 
 use super::{
-    DecomposedFloat, Parts, Rounding, RoundingMode,
+    DecomposedFloat, Rounding, RoundingMode,
     base10::Base10Float,
     biguint::{BigUint, POW10},
     bounded::BoundedMantissa,
+    parts::Parts,
     round,
     ryu::RyuInt,
 };

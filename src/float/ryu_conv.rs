@@ -1,9 +1,11 @@
 //! Ryu-powered conversion logic.
 
 use super::{
-    DecomposedFloat, Parts, Rounding, RoundingMode,
+    DecomposedFloat, Rounding, RoundingMode,
     biguint::POW10,
-    ceil_log10_estimate, round,
+    ceil_log10_estimate,
+    parts::Parts,
+    round,
     ryu::{RyuInt, RyuMultiplier},
 };
 

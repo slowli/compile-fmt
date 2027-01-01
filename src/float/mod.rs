@@ -11,6 +11,7 @@ mod base10;
 mod biguint;
 mod bounded;
 mod decoding;
+mod parts;
 #[cfg(test)]
 mod prop_tests;
 mod ryu;
@@ -209,15 +210,5 @@ struct DecomposedFloat {
     /// Does `mantissa` has the lowest possible value for normal values (i.e., `1 << 52` for `f64`
     /// and `1 << 23` for `f32`)?
     is_min_mantissa: bool,
-    exponent: i16,
-}
-
-/// Derived parts of the formatted representation of a floating-point value.
-#[derive(Debug, PartialEq)]
-struct Parts {
-    is_negative: bool,
-    mantissa: u64,
-    /// The exponent is *normalized*, i.e., the value is equal to mantissa_0 '.' mantissa_1... 'e' exponent,
-    /// where mantissa_i is the i-th decimal digit of `mantissa`.
     exponent: i16,
 }

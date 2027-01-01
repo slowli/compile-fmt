@@ -1,0 +1,24 @@
+[package]
+name = "compile-fmt-fuzz"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+afl.workspace = true
+arbitrary = { workspace = true, features = ["derive"] }
+
+compile-fmt = { path = ".." }
+
+[target.'cfg(false)'.dependencies]
+# Have `cargo-afl-common` as a dependency in the workspace tree, so that it can be downloaded
+# via `cargo fetch`. The dependency is de facto always disabled so it doesn't impact compilation time
+# and does not trigger `cargo::unused_dependencies` warning.
+cargo-afl-common.workspace = true
+
+[lints]
+workspace = true

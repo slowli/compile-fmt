@@ -1,22 +1,22 @@
 [package]
 name = "compile-fmt"
-version = "0.2.0"
-edition = "2024"
-rust-version = "1.85"
-authors = ["Alex Ostrovski <ostrovski.alex@gmail.com>"]
-license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 readme = "README.md"
 keywords = ["format", "compile-time", "const"]
 categories = ["value-formatting", "development-tools", "no-std"]
 description = "Compile-time formatting and derived functionality (e.g., panics / assertions)"
-repository = "https://github.com/slowli/compile-fmt"
 
 [dev-dependencies]
-criterion = "0.8.2"
-doc-comment = "0.3.3"
-proptest = "1.12.0"
-rand = "0.10"
-version-sync = "0.9"
+criterion.workspace = true
+doc-comment.workspace = true
+proptest.workspace = true
+rand.workspace = true
+version-sync.workspace = true
 
 [[bench]]
 name = "float"
@@ -24,6 +24,32 @@ harness = false
 
 [lints]
 workspace = true
+
+################################################################################
+# Workspace configuration
+################################################################################
+
+[workspace]
+members = [".", "fuzz"]
+resolver = "3"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Alex Ostrovski <ostrovski.alex@gmail.com>"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/slowli/compile-fmt"
+
+[workspace.dependencies]
+afl = "=0.19.2" # Pinned since it needs to match exactly the `cargo-afl` version installed in CI
+arbitrary = "1.5.0"
+cargo-afl-common = "=0.19.2"
+criterion = "0.8.2"
+doc-comment = "0.3.3"
+proptest = "1.12.0"
+rand = "0.10"
+version-sync = "0.9"
 
 [workspace.lints.rust]
 missing_docs = "warn"

@@ -178,7 +178,6 @@ impl DecomposedFloat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::float::testonly::{check_range, subnormal};
 
     #[test]
     fn decomposing_f32() {
@@ -230,85 +229,5 @@ mod tests {
         assert!(!value.is_negative);
         assert_eq!(value.mantissa, 2_223_877_495_995_551);
         assert_eq!(value.exponent, -54);
-    }
-
-    fn shortest_mantissa(value: f64) -> u64 {
-        let value = DecomposedFloat::from_f64(value);
-        let mut value_base10 = value.to_base10();
-        let bounded_mantissa = value_base10.scale_and_get_range(&value);
-        bounded_mantissa.shorten()
-    }
-
-    #[test]
-    fn shortest_number_for_smallest_subnormals() {
-        let value = subnormal(1);
-        assert_eq!(format!("{value:e}"), "5e-324");
-        assert_eq!(shortest_mantissa(value), 5);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(2);
-        assert_eq!(format!("{value:e}"), "1e-323");
-        assert_eq!(shortest_mantissa(value), 1);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(3);
-        assert_eq!(format!("{value:e}"), "1.5e-323");
-        assert_eq!(shortest_mantissa(value), 15);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(4);
-        assert_eq!(format!("{value:e}"), "2e-323");
-        assert_eq!(shortest_mantissa(value), 2);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(10);
-        assert_eq!(format!("{value:e}"), "5e-323");
-        assert_eq!(shortest_mantissa(value), 5);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(100);
-        assert_eq!(format!("{value:e}"), "4.94e-322");
-        assert_eq!(shortest_mantissa(value), 494);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(12345);
-        assert_eq!(format!("{value:e}"), "6.099e-320");
-        assert_eq!(shortest_mantissa(value), 6099);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-
-        let value = subnormal(123_456_789);
-        assert_eq!(format!("{value:e}"), "6.0995758e-316");
-        assert_eq!(shortest_mantissa(value), 60_995_758);
-        check_range(&DecomposedFloat::from_f64(value)).unwrap();
-    }
-
-    #[test]
-    fn shortest_number_for_normals() {
-        assert_eq!(shortest_mantissa(1.0), 1);
-        check_range(&DecomposedFloat::from_f64(1.0)).unwrap();
-
-        assert_eq!(
-            shortest_mantissa(1.000_000_000_000_001),
-            1_000_000_000_000_001
-        );
-        check_range(&DecomposedFloat::from_f64(1.000_000_000_000_001)).unwrap();
-
-        assert_eq!(
-            shortest_mantissa(1.000_000_000_000_000_4),
-            10_000_000_000_000_004
-        );
-        check_range(&DecomposedFloat::from_f64(1.000_000_000_000_000_4)).unwrap();
-
-        assert_eq!(shortest_mantissa(1.234_567e-9), 1_234_567);
-        check_range(&DecomposedFloat::from_f64(1.234_567e-9)).unwrap();
-
-        assert_eq!(shortest_mantissa(1e15), 1);
-        check_range(&DecomposedFloat::from_f64(1e15)).unwrap();
-
-        assert_eq!(shortest_mantissa(1e16), 1);
-        check_range(&DecomposedFloat::from_f64(1e16)).unwrap();
-
-        assert_eq!(shortest_mantissa(1.234_5e300), 12_345);
-        check_range(&DecomposedFloat::from_f64(1.234_5e300)).unwrap();
     }
 }

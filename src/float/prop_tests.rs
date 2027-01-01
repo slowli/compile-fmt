@@ -5,8 +5,7 @@ use core::{error::Error, fmt, str::FromStr};
 use proptest::{option, prelude::*};
 
 use super::{
-    decoding::check_range,
-    tests::{check_repr, subnormal},
+    testonly::{check_range, check_repr, subnormal},
     *,
 };
 use crate::CompileArgs;
@@ -70,7 +69,7 @@ impl FormatFloatingPoint for f32 {
     }
 
     fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat) {
-        args.write_f32(self, fmt)
+        args.write_f32(self, fmt);
     }
 }
 
@@ -80,7 +79,7 @@ impl FormatFloatingPoint for f64 {
     }
 
     fn write(self, args: &mut CompileArgsMut<'_>, fmt: FloatFormat) {
-        args.write_f64(self, fmt)
+        args.write_f64(self, fmt);
     }
 }
 
@@ -101,7 +100,8 @@ where
         let acceptable_overhead = if precision.is_some() {
             T::MAX_EXP_LEN - 2 // The only room for error is the number of digits in the exponent (e-308 vs e0)
         } else {
-            T::MAX_SHORTEST_PRECISION + T::MAX_EXP_LEN - 2 // Worst case: 1 vs max mantissa digits + the diff in exp digits above
+            // Worst case: 1 vs max mantissa digits (+ decimal dot) + the diff in exp digits above
+            T::MAX_SHORTEST_PRECISION + 1 + T::MAX_EXP_LEN - 2
         };
         prop_assert!(
             estimated_len - real_len <= acceptable_overhead,
@@ -111,7 +111,39 @@ where
     Ok(())
 }
 
+fn test_exponential_formatting<T>(
+    value: T,
+    precision: usize,
+    decompose: fn(T) -> DecomposedFloat,
+) -> Result<(), TestCaseError>
+where
+    T: Copy + fmt::LowerExp,
+{
+    let expected = format!("{value:.precision$e}");
+    let dec = decompose(value);
+    let mut args = CompileArgs::<128>::new();
+    dec.format_exponential(&mut args.as_mut(), precision);
+    prop_assert_eq!(args.as_str(), expected);
+    Ok(())
+}
+
 proptest! {
+    #[test]
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen
+    fn ceil_log10_is_somewhat_accurate(value: f64) {
+        if !matches!(value.classify(), FpCategory::Normal | FpCategory::Subnormal) {
+            return Ok(());
+        }
+
+        let dec = DecomposedFloat::from_f64(value);
+        let actual = ceil_log10_estimate(dec.mantissa, dec.exponent);
+        let expected = value.abs().log10().ceil() as i16;
+        prop_assert!(
+            actual == expected || actual + 1 == expected,
+            "actual={actual}, expected={expected}"
+        );
+    }
+
     #[test]
     fn max_shortest_precision_is_correct_for_f32(value: f32) {
         check_shortest_precision(value, f32::MAX_SHORTEST_PRECISION)?;
@@ -137,34 +169,41 @@ proptest! {
     }
 
     #[test]
-    fn exponential_formatting(value: f64, precision in 0_usize..=100) {
-        let expected = format!("{value:.precision$e}");
-        let dec = DecomposedFloat::from_f64(value);
-        let mut args = CompileArgs::<128>::new();
-        dec.format_exponential(&mut args.as_mut(), precision);
-        prop_assert_eq!(args.as_str(), expected);
+    fn exponential_formatting(value: f64, precision in 0_usize..=17) {
+        test_exponential_formatting(value, precision, DecomposedFloat::from_f64)?;
     }
 
     #[test]
-    fn exponential_formatting_f32(value: f32, precision in 0_usize..=100) {
-        let expected = format!("{value:.precision$e}");
-        let dec = DecomposedFloat::from_f32(value);
-        let mut args = CompileArgs::<128>::new();
-        dec.format_exponential(&mut args.as_mut(), precision);
-        prop_assert_eq!(args.as_str(), expected);
+    fn exponential_formatting_excessive_precision(value: f64, precision in 18_usize..=100) {
+        test_exponential_formatting(value, precision, DecomposedFloat::from_f64)?;
+    }
+
+    #[test]
+    fn exponential_formatting_f32(value: f32, precision in 0_usize..=17) {
+        test_exponential_formatting(value, precision, DecomposedFloat::from_f32)?;
+    }
+
+    #[test]
+    fn exponential_formatting_f32_excessive_precision(value: f32, precision in 18_usize..=100) {
+        test_exponential_formatting(value, precision, DecomposedFloat::from_f32)?;
     }
 
     #[test]
     fn exponential_formatting_for_subnormals(
         mantissa in 1_u64..1 << 52,
-        precision in 0_usize..=100,
+        precision in 0_usize..=17,
     ) {
         let value = subnormal(mantissa);
-        let expected = format!("{value:.precision$e}");
-        let dec = DecomposedFloat::from_f64(value);
-        let mut args = CompileArgs::<128>::new();
-        dec.format_exponential(&mut args.as_mut(), precision);
-        prop_assert_eq!(args.as_str(), expected);
+        test_exponential_formatting(value, precision, DecomposedFloat::from_f64)?;
+    }
+
+    #[test]
+    fn exponential_formatting_for_subnormals_excessive_precision(
+        mantissa in 1_u64..1 << 52,
+        precision in 18_usize..=100,
+    ) {
+        let value = subnormal(mantissa);
+        test_exponential_formatting(value, precision, DecomposedFloat::from_f64)?;
     }
 
     #[test]

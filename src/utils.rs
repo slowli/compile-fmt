@@ -9,9 +9,9 @@ pub(crate) enum ClippedStr<'a> {
 }
 
 impl<'a> ClippedStr<'a> {
-    /// Returns bytes corresponding to first `char_count` chars in `s`. If `s` contains less chars,
+    /// Returns bytes corresponding to first `char_count` chars in `s`. If `s` contains fewer chars,
     /// it's returned in full.
-    pub const fn new(s: &'a str, mut char_count: usize) -> Self {
+    pub(crate) const fn new(s: &'a str, mut char_count: usize) -> Self {
         let s_bytes = s.as_bytes();
         let mut pos = 0;
         while pos < s_bytes.len() && char_count > 0 {

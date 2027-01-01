@@ -1,8 +1,7 @@
-use core::{error::Error, fmt, str::FromStr};
-
-use proptest::prelude::*;
-
-use super::{biguint::POW10, decoding::check_range, *};
+use super::{
+    testonly::{check_range, check_repr, subnormal},
+    *,
+};
 use crate::CompileArgs;
 
 fn format_exp(value: &DecomposedFloat, precision: usize) -> CompileArgs<128> {
@@ -18,24 +17,23 @@ fn format_exp_shortest(value: &DecomposedFloat) -> CompileArgs<128> {
 }
 
 #[test]
-fn log10_ceil_is_correct() {
-    for i in 0..10 {
-        assert_eq!(digit_count(i), 1, "{i}");
-    }
-    for i in 10..100 {
-        assert_eq!(digit_count(i), 2, "{i}");
-    }
-    for i in 100..1_000 {
-        assert_eq!(digit_count(i), 3, "{i}");
-    }
+fn ceil_log10_is_somewhat_accurate() {
+    let est = ceil_log10_estimate(1 << 52, -52);
+    assert_eq!(est, 0);
+    let est = ceil_log10_estimate(3 << 51, -52); // 1.5
+    assert_eq!(est, 0);
 
-    for (i, value) in POW10.iter().copied().enumerate().skip(1) {
-        let expected = i + 1;
-        assert_eq!(digit_count(value), expected, "{value}");
-        assert_eq!(digit_count(value - 1), expected - 1, "{value}");
-        assert_eq!(digit_count(value + 1), expected, "{value}");
-    }
-    assert_eq!(digit_count(u64::MAX), 20);
+    let dec = DecomposedFloat::from_f64(1.234e3);
+    let est = ceil_log10_estimate(dec.mantissa, dec.exponent);
+    assert_eq!(est, 3);
+
+    let dec = DecomposedFloat::from_f64(9.999e5);
+    let est = ceil_log10_estimate(dec.mantissa, dec.exponent);
+    assert_eq!(est, 6);
+
+    let dec = DecomposedFloat::from_f64(9.999e-15);
+    let est = ceil_log10_estimate(dec.mantissa, dec.exponent);
+    assert_eq!(est, -14);
 }
 
 #[test]
@@ -175,13 +173,6 @@ fn shortest_exponential_format_f32() {
     assert_eq!(args.as_str(), "1.8749795e-30");
 }
 
-pub(super) fn subnormal(mantissa: u64) -> f64 {
-    assert!(mantissa > 0 && mantissa < 1 << 52);
-    let value = f64::from_bits(mantissa);
-    assert!(value.is_subnormal());
-    value
-}
-
 #[test]
 fn shortest_exp_format_for_subnormals() {
     for mantissa in 1..=10_000 {
@@ -258,27 +249,6 @@ fn shortest_exp_format_corner_cases() {
     let value = DecomposedFloat::from_f64(value);
     let args = format_exp_shortest(&value);
     assert_eq!(args.as_str(), "-1.4377014141938206e16");
-}
-
-pub(super) fn check_repr<T>(value: T, actual: &str) -> Result<(), TestCaseError>
-where
-    T: fmt::Debug + fmt::LowerExp + FromStr<Err: Error> + PartialEq,
-{
-    let expected = format!("{value:e}");
-    if actual != expected {
-        println!("Found divergence from Rust: {expected} / {actual}");
-
-        let (_, act_exp) = actual.split_once('e').unwrap();
-        let (_, exp_exp) = expected.split_once('e').unwrap();
-        prop_assert_eq!(act_exp, exp_exp);
-        // The found representation must be shortest, i.e. have the same number of digits
-        // as the standard one.
-        prop_assert_eq!(actual.len(), expected.len());
-        // Check that the found representation round-trips correctly to `value`
-        // (which the main criteria of its correctness).
-        prop_assert_eq!(value, actual.parse::<T>()?, "{}", actual);
-    }
-    Ok(())
 }
 
 #[test]

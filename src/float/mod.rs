@@ -1,52 +1,66 @@
-//! Compile-time floating point number formatting.
+//! Compile-time floating point number formatting. Based on the Ryu algorithm:
+//!
+//! Ulf Adams, Ryu: Fast Float-to-String Conversion, in:
+//! Proceedings of the 39th ACM SIGPLAN Conference on Programming Language Design and Implementation,
+//! pp. 270-282, <https://dl.acm.org/doi/epdf/10.1145/3192366.3192369>
+//!
+//! Ryu arithmetic with `u128` precision is used for shortest exponential formatting and exponential formatting
+//! with precision <= 17, while higher precisions use naive big integer arithmetic.
 
 use core::num::FpCategory;
 
-use self::decoding::DecomposedFloat;
 use crate::{
     CompileArgsMut,
     format::{ConstDefault, FormatArgument},
 };
 
+mod base10;
 mod biguint;
+mod bounded;
 mod decoding;
+mod parts;
 #[cfg(test)]
 mod prop_tests;
+mod ryu;
+mod ryu_conv;
+#[cfg(test)]
+mod testonly;
 #[cfg(test)]
 mod tests;
 
-// FIXME: can scale numbers by 10**q for efficiency gain. Need to efficiently compute `m * 5**a / 2**b`
-//   and `m * 2**a / 5**b`. Further, we only need `u128` precision (Ryu paper). As-is, the approach is ~10-50x slower than `std` for `{:e}` formatting,
-//   but is up to 5x (!) faster for ridiculous precisions like `{:.100e}`.
-
-const fn max(x: usize, y: usize) -> usize {
-    if x > y { x } else { y }
+const fn min(x: usize, y: usize) -> usize {
+    if x < y { x } else { y }
 }
 
-/// Returns the number of decimal digits in `x`.
-const fn digit_count(x: u64) -> usize {
-    match x {
-        0..=9 => 1,
-        10..=99 => 2,
-        100..=999 => 3,
-        1_000..=9_999 => 4,
-        10_000..=99_999 => 5,
-        100_000..=999_999 => 6,
-        1_000_000..=9_999_999 => 7,
-        10_000_000..=99_999_999 => 8,
-        100_000_000..=999_999_999 => 9,
-        1_000_000_000..=9_999_999_999 => 10,
-        10_000_000_000..=99_999_999_999 => 11,
-        100_000_000_000..=999_999_999_999 => 12,
-        1_000_000_000_000..=9_999_999_999_999 => 13,
-        10_000_000_000_000..=99_999_999_999_999 => 14,
-        100_000_000_000_000..=999_999_999_999_999 => 15,
-        1_000_000_000_000_000..=9_999_999_999_999_999 => 16,
-        10_000_000_000_000_000..=99_999_999_999_999_999 => 17,
-        100_000_000_000_000_000..=999_999_999_999_999_999 => 18,
-        1_000_000_000_000_000_000..=9_999_999_999_999_999_999 => 19,
-        _ => 20,
-    }
+const fn round<const TIES_TO_EVEN: bool>(value: u64, rounding: Rounding, modulo: u64) -> u64 {
+    let (output, remainder) = (value / modulo, value % modulo);
+    let should_round_up = match rounding {
+        Rounding::RoundedUp => remainder > modulo / 2,
+        Rounding::RoundedDown => remainder >= modulo / 2,
+        Rounding::Exact => {
+            if TIES_TO_EVEN {
+                remainder > modulo / 2 || (remainder == modulo / 2 && output % 2 == 1)
+            } else {
+                remainder >= modulo / 2
+            }
+        }
+    };
+    output + should_round_up as u64
+}
+
+/// Computes an estimate of `ceil(log10(m * 2**k)) = ceil(log10(m) + k * log10(2))`.
+/// The real value of `ceil(_)` is either this or one greater.
+///
+/// Largely copied from the standard library.
+#[allow(clippy::cast_possible_truncation)] // doesn't happen
+const fn ceil_log10_estimate(mantissa: u64, exp: i16) -> i16 {
+    assert!(mantissa != 0);
+
+    // 2^(nbits-1) < mant <= 2^nbits if mant > 0
+    let nbits = 64 - (mantissa - 1).leading_zeros() as i64;
+    // 1292913986 = floor(2^32 * log_10 2)
+    // therefore this always underestimates (or is exact), but not much.
+    (((nbits + exp as i64) * 1_292_913_986) >> 32) as i16
 }
 
 /// Floating point types.
@@ -145,7 +159,7 @@ impl FloatFormat {
     }
 }
 
-/// Rounding mode used in [`BigUint::shr10_assign()`].
+/// Rounding mode.
 #[derive(Debug, Clone, Copy)]
 enum RoundingMode {
     /// Round towards zero.
@@ -156,9 +170,9 @@ enum RoundingMode {
     Round,
 }
 
-/// Outcome of the rounding operation in [`BigUint::shr10_assign()`].
-#[derive(Debug, Clone, Copy)]
-enum RoundingOutcome {
+/// Outcome of a rounding operation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Rounding {
     /// No rounding took place, i.e. no information about the number was lost.
     Exact,
     /// The value was rounded down (towards zero).
@@ -173,7 +187,7 @@ impl CompileArgsMut<'_> {
             self.write_str_bytes(special.as_bytes());
             return;
         }
-        DecomposedFloat::from_f32(value).format(self, format)
+        DecomposedFloat::from_f32(value).format(self, format);
     }
 
     const fn special_repr(cls: FpCategory, is_negative: bool) -> Option<&'static str> {
@@ -191,6 +205,18 @@ impl CompileArgsMut<'_> {
             self.write_str_bytes(special.as_bytes());
             return;
         }
-        DecomposedFloat::from_f64(value).format(self, format)
+        DecomposedFloat::from_f64(value).format(self, format);
     }
+}
+
+/// Parsed representation of a number: `(-1)^sign * mantissa * 2**exponent`. We use the same type for
+/// `f32` and `f64` for simplicity (`f32` mantissas could fit into `u32`).
+#[derive(Debug, Clone, Copy)]
+struct DecomposedFloat {
+    is_negative: bool,
+    mantissa: u64,
+    /// Does `mantissa` has the lowest possible value for normal values (i.e., `1 << 52` for `f64`
+    /// and `1 << 23` for `f32`)?
+    is_min_mantissa: bool,
+    exponent: i16,
 }

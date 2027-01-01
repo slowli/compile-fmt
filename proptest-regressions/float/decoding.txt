@@ -1,0 +1,20 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ae92f066c05b772ee5739f186b1f1006f4760a4f7fed6e3f6ca5751c331817e3 # shrinks to value = -1.5358515542278434e-154
+cc adb131d38bf0d3116890c471a259eb2f4574f50bb6878f63ec027fff8a1b3258 # shrinks to value = -8.231019483084004e54
+cc 8336c1ab216fb6d45b6ce4631926b279fd250dd753bb287d4441ada613b7523e # shrinks to value = -8.084069730840134e71
+cc ccc9852bb81609a52e6e49f2b95d63e1ceb50cdbd0a58f6d4665a63bdb442954 # shrinks to value = -8334639371270.328
+cc 0f6ce3a8a6fa7b556c1377466208c810cbe3a179391bca58e4c7c60208d5304f # shrinks to value = 1.5993821910418102e16
+cc fceb6f5c11fc88dfd59714d49ebf0dc06b201e6fe4bdeccf39a52a1b64b000b9 # shrinks to value = -3703400979579004.5
+cc 3c47466c9710946904dd100b1505698a12544eea74f298874f3d441a2450f2af # shrinks to value = 365908254680066.56
+cc 2bfe7a11557679a0adb8ce2b7516df1f8eb26b32634f8b3eb8ca474fac4612db # shrinks to value = 9.56130285232594e198, precision = 0
+cc 43818fbea56428e800c383172ad137244e4fade26f60b346e34ee1e4ac1a4eb1 # shrinks to value = -1985972546685468.5, precision = 15
+cc c4a15605b7d1462c3cd698867e80d9691e2a6eda49cffba187b6b6c11a467088 # shrinks to value = -6.93131786573148e-309, precision = 17
+cc 758be415b081f603b0ad672d324cf0dcdb395033313811757af1cfcefff47a30 # shrinks to value = -2.364222392936088e122, precision = 18
+cc be64013d9343b42c6274847c1aedaa65c5792850876e839845f8b556c1526eee # shrinks to value = -2.0114646605831584e16
+cc d9fbd13d2ce328768258911bff4984126919258ab9f532e7776fb9d7c9761a91 # shrinks to value = 1.1495835137145816e21
+cc 5248cb8a5c2f63da52515d9fad08c3eb47aa699e020066b1446353e07f535d34 # shrinks to value = 9.160789920761692e20

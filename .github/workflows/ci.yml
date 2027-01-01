@@ -54,6 +54,9 @@ jobs:
             ~/.cargo
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo
+      # Dependency sources are required for the AFL harness to build
+      - name: Ensure dependencies are fetched
+        run: cargo fetch --locked
 
       - name: Install cargo-deny
         uses: baptiste0928/cargo-install@v3

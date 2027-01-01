@@ -120,7 +120,7 @@ impl Base10Float {
 
     /// Returns the mantissa and decimal exponent for the shortest representation of `self`.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // doesn't happen
-    fn shortest_parts(mut self, original: &DecomposedFloat) -> Parts {
+    pub(super) fn shortest_parts(mut self, original: &DecomposedFloat) -> Parts {
         let (mantissa, exp_shift) = if original.mantissa == 0 {
             // Zeros cannot use general range logic, but it's not necessary anyway.
             (0, 0)

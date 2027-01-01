@@ -318,8 +318,9 @@ impl DecomposedFloat {
         }
     }
 
-    const fn ryu_bounds(&self) -> BoundedMantissa {
-        let exp = ceil_log10_estimate(self.mantissa, self.exponent);
+    /// Returns a bounded mantissa and the final base-10 exponent for the value.
+    const fn ryu_bounds(&self) -> (BoundedMantissa, i16) {
+        let mut exp = ceil_log10_estimate(self.mantissa, self.exponent);
         let q = exp - RyuInt::ACCURATE_DIGITS as i16;
         let multiplier = RyuMultiplier::new(self.exponent - q, -q);
 
@@ -350,20 +351,55 @@ impl DecomposedFloat {
         let (mantissa, rounding) = multiplier
             .mul(self.mantissa, 0, RoundingMode::Round)
             .unwrap();
-        BoundedMantissa {
+        if mantissa < POW10[RyuInt::ACCURATE_DIGITS] {
+            // See `Self::to_ryu_parts()` for an explanation why this works
+            exp -= 1;
+        }
+
+        let bounded = BoundedMantissa {
             mantissa,
             rounding,
             hi,
             lo,
+        };
+        (bounded, exp)
+    }
+
+    /// Returns the mantissa and decimal exponent for the shortest representation of `self`.
+    const fn shortest_parts(&self) -> Parts {
+        let (mantissa, exponent) = if self.mantissa == 0 {
+            // Zeros cannot use general range logic, but it's not necessary anyway.
+            (0, 0)
+        } else {
+            let (bounded_mantissa, exponent) = self.ryu_bounds();
+            let mut mantissa = bounded_mantissa.shorten();
+            debug_assert!(mantissa > 0);
+
+            // Trim trailing zeros; this doesn't change the base-10 exponent.
+            while mantissa % 10 == 0 {
+                mantissa /= 10;
+            }
+            (mantissa, exponent)
+        };
+
+        Parts {
+            is_negative: self.is_negative,
+            mantissa,
+            exponent,
         }
     }
 
-    pub(super) const fn format_exponential_shortest(&self, _args: &mut CompileArgsMut<'_>) {
-        todo!()
+    pub(super) const fn format_exponential_shortest(&self, args: &mut CompileArgsMut<'_>) {
+        self.shortest_parts().format_exp(args);
     }
 
-    pub(super) const fn format_debug(&self, _args: &mut CompileArgsMut<'_>) {
-        todo!()
+    pub(super) const fn format_debug(&self, args: &mut CompileArgsMut<'_>) {
+        let shortest = self.shortest_parts();
+        if shortest.exponent < -4 || shortest.exponent > 15 {
+            shortest.format_exp(args);
+        } else {
+            shortest.format_common(args);
+        }
     }
 }
 
@@ -1007,12 +1043,14 @@ mod tests {
     #[test]
     fn computing_ryu_bounds() {
         let dec = DecomposedFloat::from_f64(9.56130285232594e198);
-        let bounds = dec.ryu_bounds();
+        let (bounds, exp) = dec.ryu_bounds();
+        assert_eq!(exp, 198);
         let short = bounds.shorten();
         assert_eq!(short, 956_130_285_232_594);
 
         let dec = DecomposedFloat::from_f64(1.1495835137145816e21);
-        let bounds = dec.ryu_bounds();
+        let (bounds, exp) = dec.ryu_bounds();
+        assert_eq!(exp, 21);
         assert_eq!(
             bounds,
             BoundedMantissa {
@@ -1024,7 +1062,8 @@ mod tests {
         );
 
         let dec = DecomposedFloat::from_f64(9.160789920761692e20);
-        let bounds = dec.ryu_bounds();
+        let (bounds, exp) = dec.ryu_bounds();
+        assert_eq!(exp, 20);
         assert_eq!(
             bounds,
             BoundedMantissa {
@@ -1131,7 +1170,7 @@ mod prop_tests {
             }
 
             let dec = DecomposedFloat::from_f64(value);
-            let mut ryu_bounds = dec.ryu_bounds();
+            let (mut ryu_bounds, _) = dec.ryu_bounds();
             let mut big_bounds = dec.to_base10().scale_and_get_range(&dec);
             match ryu_bounds.mantissa.cmp(&big_bounds.mantissa) {
                 cmp::Ordering::Less => big_bounds.scale_down(),
@@ -1145,6 +1184,18 @@ mod prop_tests {
             }
 
             prop_assert_eq!(ryu_bounds, big_bounds);
+        }
+
+        #[test]
+        fn ryu_shortest_parts_are_accurate(value: f64) {
+            if !matches!(value.classify(), FpCategory::Normal | FpCategory::Subnormal) {
+                return Ok(());
+            }
+
+            let dec = DecomposedFloat::from_f64(value);
+            let ryu_parts = dec.shortest_parts();
+            let big_parts = dec.to_base10().shortest_parts(&dec);
+            prop_assert_eq!(ryu_parts, big_parts);
         }
     }
 }

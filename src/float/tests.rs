@@ -1,5 +1,4 @@
 use super::{
-    biguint::POW10,
     testonly::{check_range, check_repr, subnormal},
     *,
 };
@@ -15,27 +14,6 @@ fn format_exp_shortest(value: &DecomposedFloat) -> CompileArgs<128> {
     let mut args = CompileArgs::new();
     value.format_exponential_shortest(&mut args.as_mut());
     args
-}
-
-#[test]
-fn log10_ceil_is_correct() {
-    for i in 0..10 {
-        assert_eq!(digit_count(i), 1, "{i}");
-    }
-    for i in 10..100 {
-        assert_eq!(digit_count(i), 2, "{i}");
-    }
-    for i in 100..1_000 {
-        assert_eq!(digit_count(i), 3, "{i}");
-    }
-
-    for (i, value) in POW10.iter().copied().enumerate().skip(1) {
-        let expected = i + 1;
-        assert_eq!(digit_count(value), expected, "{value}");
-        assert_eq!(digit_count(value - 1), expected - 1, "{value}");
-        assert_eq!(digit_count(value + 1), expected, "{value}");
-    }
-    assert_eq!(digit_count(u64::MAX), 20);
 }
 
 #[test]

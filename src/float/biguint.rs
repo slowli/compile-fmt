@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use super::{RoundingMode, RoundingOutcome, max, min};
+use super::{RoundingMode, RoundingOutcome, min};
 use crate::{CompileArgs, CompileArgsMut};
 
 /// Number of decimal digits in each [`BigUint`] limb. This is the maximum number of digits guaranteed to fit
@@ -24,7 +24,7 @@ pub(super) const LIMB_DECIMAL_DIGITS: usize = 19;
 /// ```
 ///
 /// i.e., `M` has 2550 binary digits and thus fits into `ceil(2550 / 64) = 40` limbs.
-const LIMB_COUNT: usize = 40;
+pub(super) const LIMB_COUNT: usize = 40;
 
 pub(super) const POW10: [u64; LIMB_DECIMAL_DIGITS + 1] = {
     let mut powers = [1_u64; LIMB_DECIMAL_DIGITS + 1];
@@ -64,69 +64,8 @@ impl BigUint {
         this
     }
 
-    #[cfg(test)]
-    pub(super) fn parse(mut s: &str) -> Self {
-        let mut this = Self::new(0);
-        let mut limb_i = 0;
-        while !s.is_empty() {
-            let tail;
-            (s, tail) = s.split_at(s.len().saturating_sub(LIMB_DECIMAL_DIGITS));
-            let decimal_limb: u64 = tail.parse().expect("invalid string");
-            let mut part = Self::new(decimal_limb);
-            part.mul_pow10(limb_i * LIMB_DECIMAL_DIGITS);
-
-            this = this.add(&part);
-            limb_i += 1;
-        }
-        this
-    }
-
     const fn is_zero(&self) -> bool {
         self.len == 0 || (self.len == 1 && self.digits[0] == 0)
-    }
-
-    #[allow(clippy::cast_possible_truncation)] // doesn't happen due to checks
-    pub(super) const fn add(&self, other: &Self) -> Self {
-        let mut digits = [0_u64; LIMB_COUNT];
-        let mut len = max(self.len, other.len);
-        let mut carry = 0;
-        let mut limb_i = 0;
-
-        while limb_i < len {
-            let limb = self.digits[limb_i] as u128 + other.digits[limb_i] as u128 + carry;
-            digits[limb_i] = limb as u64;
-            carry = limb >> 64;
-            limb_i += 1;
-        }
-
-        if carry != 0 {
-            digits[len] = carry as u64;
-            len += 1;
-        }
-        Self { digits, len }
-    }
-
-    pub(super) const fn sub(&self, other: &Self) -> Self {
-        debug_assert!(other.len <= self.len);
-
-        let mut digits = [0_u64; LIMB_COUNT];
-        let mut carry = 0;
-        let mut limb_i = 0;
-        while limb_i < self.len {
-            let to_sub = other.digits[limb_i] + carry;
-            let overflow;
-            (digits[limb_i], overflow) = self.digits[limb_i].overflowing_sub(to_sub);
-            carry = overflow as u64;
-            limb_i += 1;
-        }
-        assert!(carry == 0, "underflow during subtraction");
-
-        let mut len = self.len;
-        while len > 0 && digits[len - 1] == 0 {
-            len -= 1;
-        }
-
-        Self { digits, len }
     }
 
     /// Multiplies self by the given power of 2.
@@ -210,14 +149,6 @@ impl BigUint {
         self.mul_assign(POW5[exp]);
     }
 
-    const fn mul_pow10(&mut self, mut exp: usize) {
-        while exp >= LIMB_DECIMAL_DIGITS {
-            self.mul_assign(POW10[LIMB_DECIMAL_DIGITS]);
-            exp -= LIMB_DECIMAL_DIGITS;
-        }
-        self.mul_assign(POW10[exp]);
-    }
-
     /// Estimates the number of decimal digits `k` in this integer, i.e., `ceil(log10(_))`.
     /// The real number of digits is always either `k` or `k + 1`.
     pub(super) const fn floor_digit_count(&self) -> usize {
@@ -235,27 +166,6 @@ impl BigUint {
 
     pub(super) const fn is_odd(&self) -> bool {
         self.digits[0] & 1 == 1
-    }
-
-    pub(super) const fn as_u64(&self) -> u64 {
-        if cfg!(debug_assertions) {
-            let mut i = 1;
-            while i < LIMB_DECIMAL_DIGITS {
-                debug_assert!(self.digits[i] == 0);
-                i += 1;
-            }
-        }
-        self.digits[0]
-    }
-
-    pub(super) const fn saturate_as_u64(&self) -> (u64, bool) {
-        if self.digits[1] != 0 {
-            // It's sufficient to check the 2nd limb because high bounds are not *that* large
-            // to spill into the third and following limbs.
-            (u64::MAX, true)
-        } else {
-            (self.digits[0], false)
-        }
     }
 
     /// Adds a small integer to this integer in place.
@@ -375,101 +285,6 @@ impl BigUint {
             RoundingOutcome::RoundedDown
         }
     }
-
-    /*
-    /// Divides self by `10 ** shift10`, rounding per "nearest, ties to even" rule.
-    pub(super) const fn shr10_assign(
-        &mut self,
-        shift10: usize,
-        rounding: RoundingMode,
-    ) -> RoundingOutcome {
-        if shift10 == 0 {
-            return RoundingOutcome::Exact; // No-op shift
-        }
-
-        // Find the index of the limb with the last retained digit.
-        let limb_i = shift10 / LIMB_DECIMAL_DIGITS;
-        let mut shift10_in_limb = shift10 % LIMB_DECIMAL_DIGITS;
-        let mut pow10_modulo = POW10[shift10_in_limb];
-        let mut limb_i_with_remainder = limb_i;
-
-        let remainder = if shift10_in_limb > 0 {
-            // Modify the limbs before and including the found limb.
-            let mut i = self.len - 1;
-            let mut remainder = 0;
-            let remainder_pow10 = POW10[LIMB_DECIMAL_DIGITS - shift10_in_limb];
-
-            while i >= limb_i {
-                let new_remainder = self.digits[i] % pow10_modulo;
-                self.digits[i] = self.digits[i] / pow10_modulo + remainder * remainder_pow10;
-                remainder = new_remainder;
-                if i == 0 {
-                    break; // avoid underflow
-                }
-                i -= 1;
-            }
-            remainder
-        } else {
-            shift10_in_limb = LIMB_DECIMAL_DIGITS;
-            pow10_modulo = POW10[shift10_in_limb];
-            limb_i_with_remainder -= 1;
-            self.digits[limb_i_with_remainder] % pow10_modulo
-        };
-
-        let mut has_positive_tail = false;
-        let mut i = limb_i_with_remainder;
-        while i > 0 {
-            i -= 1;
-            if self.digits[i] != 0 {
-                has_positive_tail = true;
-                break;
-            }
-        }
-
-        let round_up = match rounding {
-            RoundingMode::Floor => false,
-            RoundingMode::Ceil => remainder > 0 || has_positive_tail,
-            RoundingMode::Round => {
-                if remainder > pow10_modulo / 2 {
-                    true
-                } else if remainder == pow10_modulo / 2 {
-                    // Check the remaining limbs. If any of them is positive, we always round up; if all are zero,
-                    // we round up iff the last retained digit is odd ("ties to even").
-                    has_positive_tail || self.digits[limb_i] % 2 != 0
-                } else {
-                    false
-                }
-            }
-        };
-
-        // Now, move all limbs if needed and zero out the unused ones.
-        if limb_i > 0 {
-            let mut i = 0;
-            while i < self.len {
-                self.digits[i] = if i + limb_i < self.len {
-                    self.digits[i + limb_i]
-                } else {
-                    0
-                };
-                i += 1;
-            }
-        }
-        self.len -= limb_i;
-
-        if round_up {
-            self.add_assign(1);
-        }
-
-        if remainder > 0 || has_positive_tail {
-            if round_up {
-                RoundingOutcome::RoundedUp
-            } else {
-                RoundingOutcome::RoundedDown
-            }
-        } else {
-            RoundingOutcome::Exact
-        }
-    }*/
 
     /// Writes this number into `args` without any conversions. `digits` must be the upper boundary
     /// on the number of digits in the number.

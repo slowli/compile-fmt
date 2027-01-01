@@ -287,7 +287,7 @@ impl DecomposedFloat {
     }
 
     /// Creates [`Parts`] ready for formatting.
-    const fn to_ryu_parts(&self, precision: usize) -> Parts {
+    const fn to_ryu_parts(self, precision: usize) -> Parts {
         let (mut mantissa, rounding, mut exp) = self.to_ryu(precision + 1);
         debug_assert!(mantissa >= POW10[precision]);
         debug_assert!(mantissa < POW10[precision + 2]);

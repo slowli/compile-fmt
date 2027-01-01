@@ -7,9 +7,127 @@ use proptest::{prelude::TestCaseError, prop_assert, prop_assert_eq};
 use super::{
     Base10Float, BoundedMantissa, DecomposedFloat, Parts, RoundingMode, RoundingOutcome,
     biguint::{BigUint, POW10},
-    digit_count, round,
+    round,
     ryu::RyuInt,
 };
+use crate::float::biguint::{LIMB_COUNT, LIMB_DECIMAL_DIGITS};
+
+/// Returns the number of decimal digits in `x`.
+fn digit_count(x: u64) -> usize {
+    match x {
+        0..=9 => 1,
+        10..=99 => 2,
+        100..=999 => 3,
+        1_000..=9_999 => 4,
+        10_000..=99_999 => 5,
+        100_000..=999_999 => 6,
+        1_000_000..=9_999_999 => 7,
+        10_000_000..=99_999_999 => 8,
+        100_000_000..=999_999_999 => 9,
+        1_000_000_000..=9_999_999_999 => 10,
+        10_000_000_000..=99_999_999_999 => 11,
+        100_000_000_000..=999_999_999_999 => 12,
+        1_000_000_000_000..=9_999_999_999_999 => 13,
+        10_000_000_000_000..=99_999_999_999_999 => 14,
+        100_000_000_000_000..=999_999_999_999_999 => 15,
+        1_000_000_000_000_000..=9_999_999_999_999_999 => 16,
+        10_000_000_000_000_000..=99_999_999_999_999_999 => 17,
+        100_000_000_000_000_000..=999_999_999_999_999_999 => 18,
+        1_000_000_000_000_000_000..=9_999_999_999_999_999_999 => 19,
+        _ => 20,
+    }
+}
+
+impl BigUint {
+    pub(super) fn parse(mut s: &str) -> Self {
+        let mut this = Self::new(0);
+        let mut limb_i = 0;
+        while !s.is_empty() {
+            let tail;
+            (s, tail) = s.split_at(s.len().saturating_sub(LIMB_DECIMAL_DIGITS));
+            let decimal_limb: u64 = tail.parse().expect("invalid string");
+            let mut part = Self::new(decimal_limb);
+            part.mul_pow10(limb_i * LIMB_DECIMAL_DIGITS);
+
+            this = this.add(&part);
+            limb_i += 1;
+        }
+        this
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // doesn't happen due to checks
+    fn add(&self, other: &Self) -> Self {
+        let mut digits = [0_u64; LIMB_COUNT];
+        let mut len = self.len.max(other.len);
+        let mut carry = 0;
+        let mut limb_i = 0;
+
+        while limb_i < len {
+            let limb = self.digits[limb_i] as u128 + other.digits[limb_i] as u128 + carry;
+            digits[limb_i] = limb as u64;
+            carry = limb >> 64;
+            limb_i += 1;
+        }
+
+        if carry != 0 {
+            digits[len] = carry as u64;
+            len += 1;
+        }
+        Self { digits, len }
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        debug_assert!(other.len <= self.len);
+
+        let mut digits = [0_u64; LIMB_COUNT];
+        let mut carry = 0;
+        let mut limb_i = 0;
+        while limb_i < self.len {
+            let to_sub = other.digits[limb_i] + carry;
+            let overflow;
+            (digits[limb_i], overflow) = self.digits[limb_i].overflowing_sub(to_sub);
+            carry = overflow as u64;
+            limb_i += 1;
+        }
+        assert!(carry == 0, "underflow during subtraction");
+
+        let mut len = self.len;
+        while len > 0 && digits[len - 1] == 0 {
+            len -= 1;
+        }
+
+        Self { digits, len }
+    }
+
+    fn mul_pow10(&mut self, mut exp: usize) {
+        while exp >= LIMB_DECIMAL_DIGITS {
+            self.mul_assign(POW10[LIMB_DECIMAL_DIGITS]);
+            exp -= LIMB_DECIMAL_DIGITS;
+        }
+        self.mul_assign(POW10[exp]);
+    }
+
+    pub(super) fn as_u64(&self) -> u64 {
+        if cfg!(debug_assertions) {
+            let mut i = 1;
+            while i < LIMB_DECIMAL_DIGITS {
+                debug_assert!(self.digits[i] == 0);
+                i += 1;
+            }
+        }
+        self.digits[0]
+    }
+
+    pub(super) fn saturate_as_u64(&self) -> (u64, bool) {
+        if self.digits[1] != 0 {
+            // It's sufficient to check the 2nd limb because high bounds are not *that* large
+            // to spill into the third and following limbs.
+            (u64::MAX, true)
+        } else {
+            (self.digits[0], false)
+        }
+    }
+}
 
 impl Base10Float {
     /// Computes the mantissas for the rounding range of this number, i.e. the range numbers in which
@@ -18,10 +136,7 @@ impl Base10Float {
     /// The range is computed as `self + {plus, -minus} * 2**(k - 1)`, where `k` is the original (base2) exponent,
     /// and `plus > 0`, `minus > 0` are small integers.
     #[allow(clippy::cast_sign_loss)] // doesn't happen due to checks
-    pub(super) const fn range_mantissas(
-        &mut self,
-        original: &DecomposedFloat,
-    ) -> (BigUint, BigUint) {
+    pub(super) fn range_mantissas(&mut self, original: &DecomposedFloat) -> (BigUint, BigUint) {
         // Usually, the low / high neighbors of a value `m * 2**k` are `(m +- 1) * 2**k`,
         // which means that the range ends are at distances `plus = minus = 1`.
         // If `m` is the lowest possible one for normals (`2 ** 52`), then the lower neighbor
